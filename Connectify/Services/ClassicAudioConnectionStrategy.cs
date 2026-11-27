@@ -310,6 +310,12 @@ namespace bluetooth_turnon.Services
 
                 for (uint i = 0; i < count; i++)
                 {
+                    if (CoreAudioCircuitBreakerOpen)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, "  CoreAudio: Circuit breaker opened during endpoint enumeration; stopping remaining endpoints.");
+                        break;
+                    }
+
                     IMMDevice endpoint = null;
                     try
                     {
@@ -506,40 +512,44 @@ namespace bluetooth_turnon.Services
                                         }
 
                                         IMMDevice adapterDevice = null;
-                                        if (ksControl == null)
+                                        try
                                         {
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Attempting optional GetDevice('{adapterDeviceId}')...");
-                                            int hrGetDevice = enumerator.GetDevice(adapterDeviceId, out adapterDevice);
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: enumerator.GetDevice('{adapterDeviceId}') returned hr=0x{hrGetDevice:X8}");
-                                            if (hrGetDevice == 0 && adapterDevice != null)
+                                            if (ksControl == null)
                                             {
-                                                int hrDeviceActivate = adapterDevice.Activate(ref iidKsControl, CLSCTX_ALL, IntPtr.Zero, out ksControlObj);
-                                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterDevice.Activate(IKsControl) returned hr=0x{hrDeviceActivate:X8}");
-                                                if (hrDeviceActivate == 0 && ksControlObj != null)
+                                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Attempting optional GetDevice('{adapterDeviceId}')...");
+                                                int hrGetDevice = enumerator.GetDevice(adapterDeviceId, out adapterDevice);
+                                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: enumerator.GetDevice('{adapterDeviceId}') returned hr=0x{hrGetDevice:X8}");
+                                                if (hrGetDevice == 0 && adapterDevice != null)
                                                 {
-                                                    ksControl = ksControlObj as IKsControl;
-                                                    if (ksControl == null)
+                                                    int hrDeviceActivate = adapterDevice.Activate(ref iidKsControl, CLSCTX_ALL, IntPtr.Zero, out ksControlObj);
+                                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterDevice.Activate(IKsControl) returned hr=0x{hrDeviceActivate:X8}");
+                                                    if (hrDeviceActivate == 0 && ksControlObj != null)
                                                     {
-                                                        Marshal.ReleaseComObject(ksControlObj);
-                                                        ksControlObj = null;
+                                                        ksControl = ksControlObj as IKsControl;
+                                                        if (ksControl == null)
+                                                        {
+                                                            Marshal.ReleaseComObject(ksControlObj);
+                                                            ksControlObj = null;
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        if (ksControl != null)
-                                        {
-                                            if (ExecuteKsPropertyWithWatchdog(ksControl, connect, adapterDeviceId))
+                                            if (ksControl != null)
                                             {
-                                                anyTriggered = true;
-                                                triggeredAdapters.Add(adapterDeviceId);
-                                                break;
+                                                if (ExecuteKsPropertyWithWatchdog(ksControl, connect, adapterDeviceId))
+                                                {
+                                                    anyTriggered = true;
+                                                    triggeredAdapters.Add(adapterDeviceId);
+                                                }
                                             }
                                         }
-
-                                        if (adapterDevice != null)
+                                        finally
                                         {
-                                            try { Marshal.ReleaseComObject(adapterDevice); } catch { }
+                                            if (adapterDevice != null)
+                                            {
+                                                try { Marshal.ReleaseComObject(adapterDevice); } catch { }
+                                            }
                                         }
                                     }
                                     finally
