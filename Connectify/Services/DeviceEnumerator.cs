@@ -29,7 +29,8 @@ namespace bluetooth_turnon.Services
         private IReadOnlyList<DeviceInfo> _cachedPairedDevicesSnapshot;
         private DateTime _lastSnapshotUtc = DateTime.MinValue;
         private Task<IReadOnlyList<DeviceInfo>> _ongoingSnapshotTask;
-        private bool _disposed;
+        private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
+        private volatile bool _disposed;
 
         public event EventHandler DeviceConnectionChanged;
 
@@ -77,6 +78,11 @@ namespace bluetooth_turnon.Services
         public async Task<IReadOnlyList<DeviceInfo>> GetPairedDevicesAsync(CancellationToken ct = default)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetPairedDevicesAsync called");
+            if (_disposed || ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
             if (_radioService.IsRadioBounceInProgress)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetPairedDevicesAsync: radio bounce in progress; suppressing device refresh");
@@ -88,6 +94,11 @@ namespace bluetooth_turnon.Services
                 ? (radio.State == RadioState.On)
                 : await _radioService.GetAdapterStateAsync(ct).ConfigureAwait(false);
 
+            if (_disposed || ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
             if (state != true)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetPairedDevicesAsync: adapter is off or absent, returning empty list");
@@ -98,6 +109,8 @@ namespace bluetooth_turnon.Services
             Task<IReadOnlyList<DeviceInfo>> taskToAwait = null;
             lock (_snapshotLock)
             {
+                if (_disposed) return null;
+
                 if (_cachedPairedDevicesSnapshot != null && (DateTime.UtcNow - _lastSnapshotUtc).TotalMilliseconds < 750)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetPairedDevicesAsync: Returning cached 750ms snapshot");
@@ -110,23 +123,38 @@ namespace bluetooth_turnon.Services
                 }
                 else
                 {
-                    _ongoingSnapshotTask = EnumeratePairedDevicesCoreAsync(ct);
+                    // Run shared enumeration on the enumerator lifetime token so cancelling one caller's ct
+                    // never aborts or poisons the shared snapshot for other concurrent callers.
+                    _ongoingSnapshotTask = EnumeratePairedDevicesCoreAsync(_disposeCts.Token);
                     taskToAwait = _ongoingSnapshotTask;
                 }
             }
 
             try
             {
-                var snapshot = await taskToAwait.ConfigureAwait(false);
+                var snapshot = await AwaitWithCancellationAsync(taskToAwait, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || _disposed)
+                {
+                    return null;
+                }
+
                 lock (_snapshotLock)
                 {
-                    if (snapshot != null && _ongoingSnapshotTask == taskToAwait)
+                    if (_ongoingSnapshotTask == taskToAwait)
                     {
-                        _cachedPairedDevicesSnapshot = snapshot;
-                        _lastSnapshotUtc = DateTime.UtcNow;
+                        if (snapshot != null)
+                        {
+                            _cachedPairedDevicesSnapshot = snapshot;
+                            _lastSnapshotUtc = DateTime.UtcNow;
+                        }
+                        _ongoingSnapshotTask = null;
                     }
                 }
                 return snapshot;
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
             }
             catch (Exception)
             {
@@ -137,8 +165,35 @@ namespace bluetooth_turnon.Services
                         _ongoingSnapshotTask = null;
                     }
                 }
-                throw;
+                return null;
             }
+        }
+
+        private static async Task<IReadOnlyList<DeviceInfo>> AwaitWithCancellationAsync(
+            Task<IReadOnlyList<DeviceInfo>> task,
+            CancellationToken ct)
+        {
+            if (!ct.CanBeCanceled)
+            {
+                return await task.ConfigureAwait(false);
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            var cancelTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (ct.Register(s => ((TaskCompletionSource<bool>)s).TrySetResult(true), cancelTcs, useSynchronizationContext: false))
+            {
+                var completed = await Task.WhenAny(task, cancelTcs.Task).ConfigureAwait(false);
+                if (completed != task)
+                {
+                    return null;
+                }
+            }
+
+            return await task.ConfigureAwait(false);
         }
 
         private async Task<IReadOnlyList<DeviceInfo>> EnumeratePairedDevicesCoreAsync(CancellationToken ct)
@@ -150,6 +205,8 @@ namespace bluetooth_turnon.Services
                 {
                     var list = new List<DeviceInfo>();
                     var disconnectedClassicAddresses = new HashSet<ulong>();
+                    bool classicErrored = false;
+                    bool bleErrored = false;
 
                     var pairedBleAddresses = new HashSet<ulong>();
                     var pairedBleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -296,6 +353,7 @@ namespace bluetooth_turnon.Services
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
+                        classicErrored = true;
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync Classic enumeration exception: {ex.Message}");
                     }
 
@@ -457,7 +515,19 @@ namespace bluetooth_turnon.Services
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
+                        bleErrored = true;
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync BLE enumeration exception: {ex.Message}");
+                    }
+
+                    if (ct.IsCancellationRequested || _radioService.IsRadioBounceInProgress)
+                    {
+                        return (IReadOnlyList<DeviceInfo>)null;
+                    }
+
+                    if ((classicErrored || bleErrored) && list.Count == 0)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, "GetPairedDevicesAsync: Enumeration failed with no devices discovered; preserving existing UI list.");
+                        return (IReadOnlyList<DeviceInfo>)null;
                     }
 
                     foreach (var addr in disconnectedClassicAddresses)
@@ -474,7 +544,7 @@ namespace bluetooth_turnon.Services
                         _cachedDevices[d.Address] = (d.Name, d.DeviceType, d.IsConnected);
                     }
 
-                    return list.OrderByDescending(d => d.IsConnected).ThenBy(d => d.Name).ToList();
+                    return (IReadOnlyList<DeviceInfo>)list.OrderByDescending(d => d.IsConnected).ThenBy(d => d.Name).ToList();
 
                 }, ct).ConfigureAwait(false);
 
@@ -483,12 +553,12 @@ namespace bluetooth_turnon.Services
             catch (OperationCanceledException)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "GetPairedDevicesAsync cancelled");
-                return new List<DeviceInfo>();
+                return null;
             }
             catch (Exception ex)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync outer exception: {ex.Message}");
-                return new List<DeviceInfo>();
+                return null;
             }
         }
 
@@ -1010,13 +1080,29 @@ namespace bluetooth_turnon.Services
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            Task ongoing;
+            lock (_snapshotLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                try { _disposeCts.Cancel(); } catch { }
+                ongoing = _ongoingSnapshotTask;
+                _cachedPairedDevicesSnapshot = null;
+                _ongoingSnapshotTask = null;
+            }
             StopDeviceWatcher();
             lock (_watcherDebounceLock)
             {
                 try { _watcherDebounceTimer?.Dispose(); } catch { }
                 _watcherDebounceTimer = null;
+            }
+            if (ongoing != null && !ongoing.IsCompleted)
+            {
+                _ = ongoing.ContinueWith(_ => { try { _disposeCts.Dispose(); } catch { } }, TaskScheduler.Default);
+            }
+            else
+            {
+                try { _disposeCts.Dispose(); } catch { }
             }
         }
     }
