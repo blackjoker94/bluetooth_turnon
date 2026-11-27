@@ -25,6 +25,8 @@ namespace bluetooth_turnon.Services
         private readonly ConcurrentDictionary<ulong, (string Name, BluetoothDeviceType Type, bool IsConnected)> _cachedDevices =
             new ConcurrentDictionary<ulong, (string Name, BluetoothDeviceType Type, bool IsConnected)>();
         private readonly ConcurrentDictionary<ulong, byte> _bleAddresses = new ConcurrentDictionary<ulong, byte>();
+        private readonly ConcurrentDictionary<ulong, byte> _classicConnectedAddresses = new ConcurrentDictionary<ulong, byte>();
+        private readonly ConcurrentDictionary<ulong, byte> _bleConnectedAddresses = new ConcurrentDictionary<ulong, byte>();
         private System.Threading.Timer _watcherDebounceTimer;
         private readonly object _snapshotLock = new object();
         private IReadOnlyList<DeviceInfo> _cachedPairedDevicesSnapshot;
@@ -49,6 +51,8 @@ namespace bluetooth_turnon.Services
             {
                 _cachedDevices.Clear();
                 _bleAddresses.Clear();
+                _classicConnectedAddresses.Clear();
+                _bleConnectedAddresses.Clear();
                 InvalidateDeviceSnapshotCache();
             }
         }
@@ -68,6 +72,7 @@ namespace bluetooth_turnon.Services
             if (_disposed) return;
             lock (_watcherDebounceLock)
             {
+                if (_disposed) return;
                 if (_watcherDebounceTimer == null)
                 {
                     _watcherDebounceTimer = new System.Threading.Timer(_ =>
@@ -116,6 +121,8 @@ namespace bluetooth_turnon.Services
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetPairedDevicesAsync: adapter is off or absent, returning empty list");
                 _cachedDevices.Clear();
                 _bleAddresses.Clear();
+                _classicConnectedAddresses.Clear();
+                _bleConnectedAddresses.Clear();
                 InvalidateDeviceSnapshotCache();
                 return new List<DeviceInfo>();
             }
@@ -210,6 +217,38 @@ namespace bluetooth_turnon.Services
             return await task.ConfigureAwait(false);
         }
 
+        private int? ResolveConnectedBattery(ulong address, string name, bool isBlePaired)
+        {
+            if (_batteryService == null) return null;
+
+            string addrHex = address.ToString("X12");
+            int? battery = _batteryService.QueryBatteryViaPnp(addrHex);
+
+            var cacheEntry = _batteryService.BatteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
+            if (battery != null)
+            {
+                cacheEntry.RecordSuccess(battery.Value, name);
+                return battery;
+            }
+
+            battery = cacheEntry.GetEffectiveBattery();
+
+            if (!isBlePaired)
+            {
+                if (cacheEntry.Outcome != BatteryQueryOutcome.Unsupported)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Battery GATT: Skipped for '{name}' ({address:X12}) — device is Classic-only (no BLE pairing). Caching as Unsupported.");
+                    cacheEntry.RecordUnsupported(name, isClassicOnly: true);
+                }
+            }
+            else if (cacheEntry.ShouldRetry())
+            {
+                _batteryService.ScheduleDeferredBatteryQuery(address, name, isClassicOnly: false, immediate: true);
+            }
+
+            return battery;
+        }
+
         private async Task<IReadOnlyList<DeviceInfo>> EnumeratePairedDevicesCoreAsync(CancellationToken ct)
         {
 
@@ -224,7 +263,6 @@ namespace bluetooth_turnon.Services
 
                     DeviceInformationCollection bleCollection = null;
                     var pairedBleAddresses = new HashSet<ulong>();
-                    var pairedBleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     try
                     {
                         string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
@@ -238,8 +276,6 @@ namespace bluetooth_turnon.Services
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: Found {bleCollection.Count} paired BLE device(s)");
                             foreach (var devInfo in bleCollection)
                             {
-                                if (!string.IsNullOrEmpty(devInfo.Name))
-                                    pairedBleNames.Add(devInfo.Name);
                                 ulong parsedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(devInfo.Id);
                                 if (parsedAddr != 0)
                                     pairedBleAddresses.Add(parsedAddr);
@@ -284,6 +320,11 @@ namespace bluetooth_turnon.Services
                                         continue;
                                     }
 
+                                    if (isConnected)
+                                        _classicConnectedAddresses[address] = 0;
+                                    else
+                                        _classicConnectedAddresses.TryRemove(address, out _);
+
                                     string name = string.IsNullOrWhiteSpace(device.DeviceName)
                                         ? "Unknown Device"
                                         : device.DeviceName;
@@ -312,41 +353,8 @@ namespace bluetooth_turnon.Services
                                     }
                                     else
                                     {
-                                        bool isBlePaired = (address != 0 && pairedBleAddresses.Contains(address)) ||
-                                                           (!string.IsNullOrEmpty(name) && pairedBleNames.Contains(name));
-
-                                        string addrHex = address.ToString("X12");
-                                        battery = _batteryService?.QueryBatteryViaPnp(addrHex);
-
-                                        if (_batteryService != null)
-                                        {
-                                            var cacheEntry = _batteryService.BatteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
-
-                                            if (battery != null)
-                                            {
-                                                cacheEntry.RecordSuccess(battery.Value, name);
-                                            }
-                                            else
-                                            {
-                                                battery = cacheEntry.GetEffectiveBattery();
-
-                                                if (!isBlePaired)
-                                                {
-                                                    if (cacheEntry.Outcome != BatteryQueryOutcome.Unsupported)
-                                                    {
-                                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Battery GATT: Skipped for '{name}' ({address:X12}) — device is Classic-only (no BLE pairing). Caching as Unsupported.");
-                                                        cacheEntry.RecordUnsupported(name, isClassicOnly: true);
-                                                    }
-                                                }
-                                                else
-                                                {
-                                                    if (battery == null || cacheEntry.ShouldRetry())
-                                                    {
-                                                        _batteryService.ScheduleDeferredBatteryQuery(address, name, isClassicOnly: false, immediate: true);
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        bool isBlePaired = address != 0 && pairedBleAddresses.Contains(address);
+                                        battery = ResolveConnectedBattery(address, name, isBlePaired);
                                     }
 
                                     int installedCount = 0;
@@ -444,6 +452,11 @@ namespace bluetooth_turnon.Services
                                         : (!string.IsNullOrWhiteSpace(devInfo.Name) ? devInfo.Name : "Unknown BLE Device");
 
                                     bool isConnected = (bleDevice.ConnectionStatus == BluetoothConnectionStatus.Connected);
+                                    if (isConnected)
+                                        _bleConnectedAddresses[address] = 0;
+                                    else
+                                        _bleConnectedAddresses.TryRemove(address, out _);
+
                                     var deviceType = DeviceClassifier.ClassifyByAppearance(bleDevice.Appearance.Category, bleDevice.Appearance.SubCategory);
                                     if (deviceType == BluetoothDeviceType.Unknown)
                                     {
@@ -459,24 +472,9 @@ namespace bluetooth_turnon.Services
                                         var mergedType = (existing.DeviceType == BluetoothDeviceType.Unknown && deviceType != BluetoothDeviceType.Unknown) ? deviceType : existing.DeviceType;
                                         int? mergedBattery = existing.BatteryPercent;
 
-                                        if (mergedConnected && mergedBattery == null && _batteryService != null)
+                                        if (mergedConnected && mergedBattery == null)
                                         {
-                                            string addrHex = address.ToString("X12");
-                                            mergedBattery = _batteryService.QueryBatteryViaPnp(addrHex);
-
-                                            var cacheEntry = _batteryService.BatteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
-                                            if (mergedBattery != null)
-                                            {
-                                                cacheEntry.RecordSuccess(mergedBattery.Value, mergedName);
-                                            }
-                                            else
-                                            {
-                                                mergedBattery = cacheEntry.GetEffectiveBattery();
-                                                if (mergedBattery == null || cacheEntry.ShouldRetry())
-                                                {
-                                                    _batteryService.ScheduleDeferredBatteryQuery(address, mergedName, isClassicOnly: false, immediate: true);
-                                                }
-                                            }
+                                            mergedBattery = ResolveConnectedBattery(address, mergedName, isBlePaired: true);
                                         }
 
                                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Paired BLE device: '{mergedName}' ({address:X12}) merged with Classic entry. Connected={mergedConnected}, Type={mergedType}, Battery={mergedBattery?.ToString() ?? "N/A"}");
@@ -489,24 +487,9 @@ namespace bluetooth_turnon.Services
                                         {
                                             _batteryService?.HandleDeviceDisconnected(address);
                                         }
-                                        else if (_batteryService != null)
+                                        else
                                         {
-                                            string addrHex = address.ToString("X12");
-                                            battery = _batteryService.QueryBatteryViaPnp(addrHex);
-
-                                            var cacheEntry = _batteryService.BatteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
-                                            if (battery != null)
-                                            {
-                                                cacheEntry.RecordSuccess(battery.Value, name);
-                                            }
-                                            else
-                                            {
-                                                battery = cacheEntry.GetEffectiveBattery();
-                                                if (battery == null || cacheEntry.ShouldRetry())
-                                                {
-                                                    _batteryService.ScheduleDeferredBatteryQuery(address, name, isClassicOnly: false, immediate: true);
-                                                }
-                                            }
+                                            battery = ResolveConnectedBattery(address, name, isBlePaired: true);
                                         }
 
                                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Paired BLE device (Pure): '{name}' ({address:X12}), Connected={isConnected}, Type={deviceType}, Battery={battery?.ToString() ?? "N/A"}");
@@ -700,22 +683,29 @@ namespace bluetooth_turnon.Services
                 var dev = kvp.Value;
                 if (dev == null) continue;
 
-                if (dev.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                try
                 {
-                    if (kvp.Key == currentTargetAddress) continue;
-                    var type = DeviceClassifier.ClassifyByAppearance(dev.Appearance.Category, dev.Appearance.SubCategory);
-                    if (type == BluetoothDeviceType.Unknown)
+                    if (dev.ConnectionStatus == BluetoothConnectionStatus.Connected)
                     {
-                        type = DeviceClassifier.ClassifyByName(dev.Name);
+                        if (kvp.Key == currentTargetAddress) continue;
+                        var type = DeviceClassifier.ClassifyByAppearance(dev.Appearance.Category, dev.Appearance.SubCategory);
+                        if (type == BluetoothDeviceType.Unknown)
+                        {
+                            type = DeviceClassifier.ClassifyByName(dev.Name);
+                        }
+                        if (IsPeripheralDeviceType(type))
+                        {
+                            peripheralName = dev.Name;
+                            peripheralType = type;
+                            return true;
+                        }
                     }
-                    if (IsPeripheralDeviceType(type))
+                    else
                     {
-                        peripheralName = dev.Name;
-                        peripheralType = type;
-                        return true;
+                        liveDisconnectedBleAddresses?.Add(kvp.Key);
                     }
                 }
-                else
+                catch (ObjectDisposedException)
                 {
                     liveDisconnectedBleAddresses?.Add(kvp.Key);
                 }
@@ -885,6 +875,8 @@ namespace bluetooth_turnon.Services
                 {
                     _cachedDevices.Clear();
                     _bleAddresses.Clear();
+                    _classicConnectedAddresses.Clear();
+                    _bleConnectedAddresses.Clear();
                     return (false, null, BluetoothDeviceType.Unknown);
                 }
 
@@ -956,6 +948,10 @@ namespace bluetooth_turnon.Services
                                     if (bleAddr != 0 && bleAddr == currentTargetAddress) continue;
 
                                     var appType = DeviceClassifier.ClassifyByAppearance(bleDev.Appearance.Category, bleDev.Appearance.SubCategory);
+                                    if (appType == BluetoothDeviceType.Unknown)
+                                    {
+                                        appType = DeviceClassifier.ClassifyByName(bleDev.Name);
+                                    }
                                     if (IsPeripheralDeviceType(appType))
                                     {
                                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Connected paired BLE HID found via appearance: '{bleDev.Name}' ({appType})");
@@ -1178,6 +1174,57 @@ namespace bluetooth_turnon.Services
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Stopped all watchers");
         }
 
+        private static ulong TryExtractAddressFromClassicDeviceId(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return 0;
+            try
+            {
+                const string prefix = "Bluetooth#Bluetooth";
+                int idx = deviceId.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    string sub = deviceId.Substring(idx + prefix.Length);
+                    int hyphenIdx = sub.IndexOf('-');
+                    if (hyphenIdx > 0)
+                    {
+                        string afterHyphen = sub.Substring(hyphenIdx + 1);
+                        int endAfter = afterHyphen.IndexOfAny(new[] { '_', '#' });
+                        if (endAfter > 0) afterHyphen = afterHyphen.Substring(0, endAfter);
+                        string cleanAfter = afterHyphen.Replace(":", "").Replace("-", "").Trim();
+                        if (cleanAfter.Length == 12 &&
+                            ulong.TryParse(cleanAfter, System.Globalization.NumberStyles.HexNumber, null, out ulong devAddr) &&
+                            devAddr != 0)
+                        {
+                            return devAddr;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        private void UpdateTransportConnectionState(bool isBle, ulong address, bool isConnected, bool notifyBatteryOnDisconnect)
+        {
+            if (address == 0) return;
+
+            var primary = isBle ? _bleConnectedAddresses : _classicConnectedAddresses;
+            var secondary = isBle ? _classicConnectedAddresses : _bleConnectedAddresses;
+
+            if (isConnected)
+            {
+                primary[address] = 0;
+            }
+            else
+            {
+                primary.TryRemove(address, out _);
+                if (notifyBatteryOnDisconnect && !_disposed && !secondary.ContainsKey(address))
+                {
+                    _batteryService?.HandleDeviceDisconnected(address);
+                }
+            }
+        }
+
         private void ClassicWatcher_EnumerationCompleted(DeviceWatcher sender, object args)
         {
             _classicEnumerationComplete = true;
@@ -1186,22 +1233,37 @@ namespace bluetooth_turnon.Services
 
         private void ClassicWatcher_Added(DeviceWatcher sender, DeviceInformation args)
         {
+            ulong addedAddr = TryExtractAddressFromClassicDeviceId(args?.Id);
+            if (addedAddr != 0 && args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            {
+                UpdateTransportConnectionState(isBle: false, addedAddr, isConn, notifyBatteryOnDisconnect: false);
+            }
             if (!_classicEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device connected/paired: '{args.Name}'");
+            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device connected/paired: '{args?.Name}'");
             TriggerDeviceConnectionChangedDebounced();
         }
 
         private void ClassicWatcher_Removed(DeviceWatcher sender, DeviceInformationUpdate args)
         {
+            ulong removedAddr = TryExtractAddressFromClassicDeviceId(args?.Id);
+            if (removedAddr != 0)
+            {
+                UpdateTransportConnectionState(isBle: false, removedAddr, isConnected: false, notifyBatteryOnDisconnect: true);
+            }
             if (!_classicEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device disconnected/unpaired: {args.Id}");
+            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device disconnected/unpaired: {args?.Id}");
             TriggerDeviceConnectionChangedDebounced();
         }
 
         private void ClassicWatcher_Updated(DeviceWatcher sender, DeviceInformationUpdate args)
         {
+            if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            {
+                ulong updatedAddr = TryExtractAddressFromClassicDeviceId(args.Id);
+                UpdateTransportConnectionState(isBle: false, updatedAddr, isConn, notifyBatteryOnDisconnect: true);
+            }
             if (!_classicEnumerationComplete) return;
-            if (!args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
+            if (args == null || !args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): IsConnected changed for {args.Id}");
             TriggerDeviceConnectionChangedDebounced();
         }
@@ -1214,8 +1276,13 @@ namespace bluetooth_turnon.Services
 
         private void BleWatcher_Added(DeviceWatcher sender, DeviceInformation args)
         {
+            ulong addedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args?.Id);
+            if (addedAddr != 0 && args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            {
+                UpdateTransportConnectionState(isBle: true, addedAddr, isConn, notifyBatteryOnDisconnect: false);
+            }
             if (!_bleEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device connected/paired: '{args.Name}'");
+            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device connected/paired: '{args?.Name}'");
             TriggerDeviceConnectionChangedDebounced();
         }
 
@@ -1226,9 +1293,10 @@ namespace bluetooth_turnon.Services
             {
                 _cachedDevices.TryRemove(removedAddr, out _);
                 _bleAddresses.TryRemove(removedAddr, out _);
+                UpdateTransportConnectionState(isBle: true, removedAddr, isConnected: false, notifyBatteryOnDisconnect: true);
             }
             if (!_bleEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device disconnected/unpaired: {args.Id}");
+            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device disconnected/unpaired: {args?.Id}");
             TriggerDeviceConnectionChangedDebounced();
         }
 
@@ -1237,13 +1305,17 @@ namespace bluetooth_turnon.Services
             if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
             {
                 ulong updatedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args.Id);
-                if (updatedAddr != 0 && _cachedDevices.TryGetValue(updatedAddr, out var cached))
+                if (updatedAddr != 0)
                 {
-                    _cachedDevices[updatedAddr] = (cached.Name, cached.Type, isConn);
+                    if (_cachedDevices.TryGetValue(updatedAddr, out var cached))
+                    {
+                        _cachedDevices[updatedAddr] = (cached.Name, cached.Type, isConn);
+                    }
+                    UpdateTransportConnectionState(isBle: true, updatedAddr, isConn, notifyBatteryOnDisconnect: true);
                 }
             }
             if (!_bleEnumerationComplete) return;
-            if (!args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
+            if (args == null || !args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): IsConnected changed for {args.Id}");
             TriggerDeviceConnectionChangedDebounced();
         }
@@ -1263,6 +1335,8 @@ namespace bluetooth_turnon.Services
             _radioService.RadioTurnedOff -= OnRadioTurnedOff;
             _cachedDevices.Clear();
             _bleAddresses.Clear();
+            _classicConnectedAddresses.Clear();
+            _bleConnectedAddresses.Clear();
             StopDeviceWatcher();
             lock (_watcherDebounceLock)
             {
