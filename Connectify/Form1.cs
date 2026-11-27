@@ -577,11 +577,11 @@ namespace bluetooth_turnon
             try
             {
                 bool? isEnabled = await _bluetoothManager.GetAdapterStateAsync();
-                ApplyAdapterStateToUi(isEnabled);
+                ApplyAdapterStateCore(isEnabled, refreshDevicesOnEnable: false);
             }
             catch
             {
-                ApplyAdapterStateToUi(null);
+                ApplyAdapterStateCore(null, refreshDevicesOnEnable: false);
             }
         }
 
@@ -646,9 +646,14 @@ namespace bluetooth_turnon
 
         private void ApplyAdapterStateToUi(bool? isEnabled)
         {
+            ApplyAdapterStateCore(isEnabled, refreshDevicesOnEnable: true);
+        }
+
+        private void ApplyAdapterStateCore(bool? isEnabled, bool refreshDevicesOnEnable)
+        {
             if (CheckInvokeRequired())
             {
-                SafeBeginInvoke(() => ApplyAdapterStateToUi(isEnabled));
+                SafeBeginInvoke(() => ApplyAdapterStateCore(isEnabled, refreshDevicesOnEnable));
                 return;
             }
 
@@ -664,11 +669,15 @@ namespace bluetooth_turnon
                 return;
             }
 
+            var previousState = _currentUiState;
+            bool shouldRefreshDevices = false;
             _isUpdatingUiFromState = true;
             try
             {
                 if (isEnabled == true)
                 {
+                    bool wasShowingDisabledOrNoAdapter = _emptyLabel != null && !_emptyLabel.IsDisposed && _emptyLabel.Visible &&
+                        (_emptyLabel.Text == "Bluetooth is turned off" || _emptyLabel.Text == "No Bluetooth adapter found");
                     SetUiState(AdapterUiState.Enabled);
                     if (!_isTogglingAdapter)
                     {
@@ -677,6 +686,9 @@ namespace bluetooth_turnon
                     on_off.Checked = true;
                     on_off.Value = true;
                     _bluetoothManager.StartDeviceWatcher();
+
+                    shouldRefreshDevices = refreshDevicesOnEnable && !_isTogglingAdapter && !_cts.IsCancellationRequested && !IsDisposed &&
+                        (previousState != AdapterUiState.Enabled || wasShowingDisabledOrNoAdapter);
                 }
                 else if (isEnabled == false)
                 {
@@ -710,6 +722,12 @@ namespace bluetooth_turnon
             finally
             {
                 _isUpdatingUiFromState = false;
+            }
+
+            if (shouldRefreshDevices)
+            {
+                _bluetoothManager.InvalidateDeviceSnapshotCache();
+                _ = RefreshDevicesIfIdleAsync(force: true);
             }
         }
 
@@ -781,7 +799,7 @@ namespace bluetooth_turnon
                 else
                 {
                     // Explicitly apply state to UI so labelStatus is never left stuck on "Turning On..." or "Turning Off..."
-                    ApplyAdapterStateToUi(targetState);
+                    ApplyAdapterStateCore(targetState, refreshDevicesOnEnable: false);
 
                     if (targetState)
                     {
