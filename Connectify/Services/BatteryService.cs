@@ -75,6 +75,7 @@ namespace bluetooth_turnon.Services
                 if (_deviceQueryCts.TryGetValue(address, out var current) && ReferenceEquals(current, taskCts))
                 {
                     _deviceQueryCts.Remove(address);
+                    _inFlightBatteryQueries.Remove(address);
                 }
                 try { taskCts?.Dispose(); } catch { }
                 _activeTaskCount--;
@@ -92,10 +93,10 @@ namespace bluetooth_turnon.Services
             {
                 _inFlightBatteryQueries.Remove(address);
                 CancelDeviceCtsLocked(address);
-            }
-            if (_batteryCache.TryGetValue(address, out var entry))
-            {
-                entry.ResetOnDisconnect();
+                if (_batteryCache.TryGetValue(address, out var entry))
+                {
+                    entry.ResetOnDisconnect();
+                }
             }
         }
 
@@ -109,10 +110,10 @@ namespace bluetooth_turnon.Services
                     try { cts.Cancel(); } catch { }
                 }
                 _deviceQueryCts.Clear();
-            }
-            foreach (var kvp in _batteryCache)
-            {
-                kvp.Value.ResetOnDisconnect();
+                foreach (var kvp in _batteryCache)
+                {
+                    kvp.Value.ResetOnDisconnect();
+                }
             }
         }
 
@@ -202,10 +203,20 @@ namespace bluetooth_turnon.Services
 
         public int? QueryBatteryViaPnp(string bluetoothAddressHex)
         {
+            if (string.IsNullOrWhiteSpace(bluetoothAddressHex))
+            {
+                return null;
+            }
+
             try
             {
                 string addrUpper = bluetoothAddressHex
-                    .Replace(":", "").Replace("-", "").ToUpperInvariant();
+                    .Replace(":", "").Replace("-", "").Trim().ToUpperInvariant();
+
+                if (string.IsNullOrEmpty(addrUpper))
+                {
+                    return null;
+                }
 
                 if (addrUpper.Length > 0 && addrUpper.Length < 12)
                 {
@@ -438,20 +449,34 @@ namespace bluetooth_turnon.Services
                     string addrHex = address.ToString("X12");
                     int? retriedBattery = QueryBatteryViaPnp(addrHex);
 
-                    var cacheEntry = _batteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
-
-                    if (retriedBattery != null)
+                    bool pnpSucceeded = false;
+                    lock (_batteryRetryLock)
                     {
-                        cacheEntry.RecordSuccess(retriedBattery.Value, deviceName);
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Battery query SUCCESS via PnP for '{deviceName}': {retriedBattery}%. Raising BatteryUpdated.");
-                        BatteryUpdated?.Invoke(address, retriedBattery.Value);
-                        return;
+                        if (_disposed || ct.IsCancellationRequested || !_inFlightBatteryQueries.Contains(address))
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted after PnP check: '{deviceName}' ({address:X12}) was cancelled or disconnected.");
+                            return;
+                        }
+
+                        if (retriedBattery != null)
+                        {
+                            var cacheEntry = _batteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
+                            cacheEntry.RecordSuccess(retriedBattery.Value, deviceName);
+                            pnpSucceeded = true;
+                        }
+                        else if (isClassicOnly)
+                        {
+                            var cacheEntry = _batteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Battery: '{deviceName}' ({address:X12}) is Classic-only and PnP returned null. Skipping GATT and caching as Unsupported.");
+                            cacheEntry.RecordUnsupported(deviceName, isClassicOnly: true);
+                            return;
+                        }
                     }
 
-                    if (isClassicOnly)
+                    if (pnpSucceeded)
                     {
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Battery: '{deviceName}' ({address:X12}) is Classic-only and PnP returned null. Skipping GATT and caching as Unsupported.");
-                        cacheEntry.RecordUnsupported(deviceName, isClassicOnly: true);
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Battery query SUCCESS via PnP for '{deviceName}': {retriedBattery}%. Raising BatteryUpdated.");
+                        BatteryUpdated?.Invoke(address, retriedBattery.Value);
                         return;
                     }
 
@@ -471,35 +496,56 @@ namespace bluetooth_turnon.Services
                     var gattResult = await QueryBatteryViaGattAsync(address, deviceName, ct).ConfigureAwait(false);
 
                     ct.ThrowIfCancellationRequested();
+
+                    int? gattSuccessLevel = null;
+                    CancellationTokenSource retryCts = null;
+                    CancellationToken retryToken = default;
+                    int retryFailureCount = 0;
+
                     lock (_batteryRetryLock)
                     {
-                        if (_disposed || !_inFlightBatteryQueries.Contains(address))
+                        if (_disposed || ct.IsCancellationRequested || !_inFlightBatteryQueries.Contains(address))
                         {
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query result discarded: '{deviceName}' ({address:X12}) was disconnected during query.");
                             return;
                         }
-                    }
 
-                    if (gattResult.Outcome == BatteryQueryOutcome.Success && gattResult.BatteryLevel.HasValue)
-                    {
-                        cacheEntry.RecordSuccess(gattResult.BatteryLevel.Value, deviceName);
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Deferred battery query SUCCESS via GATT for '{deviceName}': {gattResult.BatteryLevel.Value}%. Raising BatteryUpdated.");
-                        BatteryUpdated?.Invoke(address, gattResult.BatteryLevel.Value);
-                    }
-                    else if (gattResult.Outcome == BatteryQueryOutcome.Unsupported)
-                    {
-                        cacheEntry.RecordUnsupported(deviceName, isClassicOnly: false);
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Deferred battery query: '{deviceName}' confirmed Unsupported (cached for {BatteryPolicy.BatteryUnsupportedCacheDuration.TotalHours}h). Leaving alone.");
-                    }
-                    else
-                    {
-                        cacheEntry.RecordTransientFailure(deviceName);
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query: Transient failure #{cacheEntry.FailureCount} for '{deviceName}'. Preserving last good value ({cacheEntry.GetEffectiveBattery()?.ToString() ?? "N/A"}). Next retry at {cacheEntry.NextAllowedRetryUtc:HH:mm:ss} UTC.");
+                        var cacheEntry = _batteryCache.GetOrAdd(address, a => new BatteryCacheEntry { Address = a });
 
-                        if (cacheEntry.FailureCount < BatteryPolicy.MaxBatteryRetries && !ct.IsCancellationRequested && !_disposed)
+                        if (gattResult.Outcome == BatteryQueryOutcome.Success && gattResult.BatteryLevel.HasValue)
                         {
-                            ScheduleBoundedRetryAfterBackoff(address, deviceName, cacheEntry.FailureCount);
+                            cacheEntry.RecordSuccess(gattResult.BatteryLevel.Value, deviceName);
+                            gattSuccessLevel = gattResult.BatteryLevel.Value;
                         }
+                        else if (gattResult.Outcome == BatteryQueryOutcome.Unsupported)
+                        {
+                            cacheEntry.RecordUnsupported(deviceName, isClassicOnly: false);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Deferred battery query: '{deviceName}' confirmed Unsupported (cached for {BatteryPolicy.BatteryUnsupportedCacheDuration.TotalHours}h). Leaving alone.");
+                        }
+                        else
+                        {
+                            cacheEntry.RecordTransientFailure(deviceName);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query: Transient failure #{cacheEntry.FailureCount} for '{deviceName}'. Preserving last good value ({cacheEntry.GetEffectiveBattery()?.ToString() ?? "N/A"}). Next retry at {cacheEntry.NextAllowedRetryUtc:HH:mm:ss} UTC.");
+
+                            if (cacheEntry.FailureCount < BatteryPolicy.MaxBatteryRetries && !ct.IsCancellationRequested && !_disposed)
+                            {
+                                _inFlightBatteryQueries.Remove(address);
+                                retryCts = ReplaceDeviceCtsLocked(address);
+                                retryToken = retryCts.Token;
+                                _activeTaskCount++;
+                                retryFailureCount = cacheEntry.FailureCount;
+                            }
+                        }
+                    }
+
+                    if (gattSuccessLevel.HasValue)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Deferred battery query SUCCESS via GATT for '{deviceName}': {gattSuccessLevel.Value}%. Raising BatteryUpdated.");
+                        BatteryUpdated?.Invoke(address, gattSuccessLevel.Value);
+                    }
+                    else if (retryCts != null)
+                    {
+                        StartBoundedRetryAfterBackoff(address, deviceName, retryFailureCount, retryCts, retryToken);
                     }
                 }
                 catch (OperationCanceledException)
@@ -512,29 +558,13 @@ namespace bluetooth_turnon.Services
                 }
                 finally
                 {
-                    lock (_batteryRetryLock)
-                    {
-                        _inFlightBatteryQueries.Remove(address);
-                    }
                     CompleteDeviceTask(address, queryCts);
                 }
             });
         }
 
-        private void ScheduleBoundedRetryAfterBackoff(ulong address, string deviceName, int failureCount)
+        private void StartBoundedRetryAfterBackoff(ulong address, string deviceName, int failureCount, CancellationTokenSource retryCts, CancellationToken retryToken)
         {
-            if (_disposed) return;
-
-            CancellationTokenSource retryCts;
-            CancellationToken retryToken;
-            lock (_batteryRetryLock)
-            {
-                if (_disposed) return;
-                retryCts = ReplaceDeviceCtsLocked(address);
-                retryToken = retryCts.Token;
-                _activeTaskCount++;
-            }
-
             var backoff = BatteryPolicy.GetTransientBackoff(failureCount);
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Battery GATT: Scheduling bounded retry #{failureCount + 1} for '{deviceName}' in {backoff.TotalSeconds}s...");
             _ = Task.Run(async () =>
@@ -544,13 +574,16 @@ namespace bluetooth_turnon.Services
                     await Task.Delay(backoff, retryToken).ConfigureAwait(false);
                     if (retryToken.IsCancellationRequested || _disposed) return;
 
+                    bool shouldRetry = true;
                     if (_isDeviceConnectedChecker != null)
                     {
                         bool? stillConnected = await _isDeviceConnectedChecker(address, retryToken).ConfigureAwait(false);
-                        if (stillConnected == true && !retryToken.IsCancellationRequested && !_disposed)
-                        {
-                            ScheduleDeferredBatteryQuery(address, deviceName, isClassicOnly: false, immediate: true);
-                        }
+                        shouldRetry = (stillConnected == true);
+                    }
+
+                    if (shouldRetry && !retryToken.IsCancellationRequested && !_disposed)
+                    {
+                        ScheduleDeferredBatteryQuery(address, deviceName, isClassicOnly: false, immediate: true);
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -616,8 +649,14 @@ namespace bluetooth_turnon.Services
                                 .AsTask(linkedLookup.Token).ConfigureAwait(false);
                         }
                     }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     catch { }
                 }
+
+                ct.ThrowIfCancellationRequested();
 
                 if (bleDevice == null && (bluetoothAddress != 0 || !string.IsNullOrWhiteSpace(deviceName)))
                 {
@@ -672,11 +711,17 @@ namespace bluetooth_turnon.Services
                             }
                         }
                     }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"    Battery GATT: DeviceInformation.FindAllAsync lookup note: {ex.Message}");
                     }
                 }
+
+                ct.ThrowIfCancellationRequested();
 
                 if (bleDevice == null)
                 {
@@ -761,10 +806,16 @@ namespace bluetooth_turnon.Services
                         }
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"    Battery GATT [Fast Cached]: Cache lookup did not complete: {ex.Message} ({totalSw.ElapsedMilliseconds}ms)");
                 }
+
+                ct.ThrowIfCancellationRequested();
 
                 if (fastReadSucceeded && fastBatteryLevel >= 0)
                 {
