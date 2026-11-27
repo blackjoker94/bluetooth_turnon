@@ -227,14 +227,7 @@ namespace bluetooth_turnon
             {
                 view.Card.Location = new Point(0, targetY);
             }
-            if (view.Card.Width != cardWidth || view.Card.Height != cardHeight)
-            {
-                view.Card.Size = new Size(cardWidth, cardHeight);
-                view.NameLabel.Width = batteryColX - 74 - 6;
-                view.TypeLabel.Width = batteryColX - 74 - 6;
-                view.BatteryBox.Location = new Point(batteryColX, (cardHeight - 28) / 2);
-                view.BatteryLabel.Location = new Point(batteryColX + 32, (cardHeight - 20) / 2);
-            }
+            ResizeCardView(view, cardWidth, cardHeight, batteryColX);
 
             if (view.Card.BackColor != currentBg) view.Card.BackColor = currentBg;
             if (view.IconPanel.BackColor != currentBg) view.IconPanel.BackColor = currentBg;
@@ -264,6 +257,24 @@ namespace bluetooth_turnon
             if (needIconRepaint)
             {
                 view.IconPanel.Invalidate();
+            }
+        }
+
+        public static void ResizeCardView(
+            DeviceCardView view,
+            int cardWidth,
+            int cardHeight,
+            int batteryColX)
+        {
+            if (view == null || view.Card == null || view.Card.IsDisposed) return;
+
+            if (view.Card.Width != cardWidth || view.Card.Height != cardHeight)
+            {
+                view.Card.Size = new Size(cardWidth, cardHeight);
+                view.NameLabel.Width = batteryColX - 74 - 6;
+                view.TypeLabel.Width = batteryColX - 74 - 6;
+                view.BatteryBox.Location = new Point(batteryColX, (cardHeight - 28) / 2);
+                view.BatteryLabel.Location = new Point(batteryColX + 32, (cardHeight - 20) / 2);
             }
         }
 

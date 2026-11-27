@@ -531,13 +531,7 @@ namespace bluetooth_turnon
                 {
                     await ResetBluetoothWithConfirmationAsync();
                 });
-                
-                _trayMenu.Items.Add("[Debug] Recreate Handle (Flip ShowInTaskbar)", null, (s, ev) =>
-                {
-                    BluetoothManager.Log("[Debug Tray] Recreating handle via ShowInTaskbar toggle...");
-                    this.ShowInTaskbar = !this.ShowInTaskbar;
-                });
-                
+
                 _trayMenu.Items.Add(new ToolStripSeparator());
                 _trayMenu.Items.Add("Exit", null, (s, ev) => { Application.Exit(); });
 
@@ -563,7 +557,7 @@ namespace bluetooth_turnon
 
                         if (_currentUiState == AdapterUiState.NoAdapter)
                         {
-                            await RefreshAdapterStateAsync();
+                            await RefreshAdapterStateCoreAsync(forceRefresh: true);
                         }
                         await RefreshDevicesIfIdleAsync();
                     }
@@ -577,29 +571,23 @@ namespace bluetooth_turnon
                 // Enable DoubleBuffered on child scroll panel to prevent GDI repaint flicker
                 SetDoubleBuffered(panelDeviceList);
 
-                // Force center the title — labels live inside panelHeader, so use its width
-                labelBluetooth.Left = 0;
-                labelBluetooth.Width = panelHeader.Width;
-                labelBluetooth.TextAlignment = ContentAlignment.MiddleCenter;
-
-                labelStatus.Left = 0;
-                labelStatus.Width = panelHeader.Width;
-                labelStatus.TextAlignment = ContentAlignment.MiddleCenter;
-
-                // Also center the logo PictureBox horizontally inside the panel
-                pictureBoxBT.Left = (panelHeader.Width - pictureBoxBT.Width) / 2;
-
-                // And center the toggle switch
-                on_off.Left = (panelHeader.Width - on_off.Width) / 2;
-
                 labelDevicesHeader.Text = "PAIRED DEVICES";
-                labelDevicesHeader.Width = this.ClientSize.Width - 40;
-
-                // Center footer label
-                labelFooter.Left = 0;
-                labelFooter.Width = this.ClientSize.Width;
-                labelFooter.TextAlignment = ContentAlignment.MiddleCenter;
                 labelFooter.Text = "Connectify  v2.0";
+                CenterHeaderControls();
+
+                if (this.WindowState == FormWindowState.Normal && this.Width > 0 && this.Height > 0)
+                {
+                    this.MinimumSize = new Size(this.Width, Math.Min(this.Height, (int)Math.Round(this.Height * 0.70)));
+                }
+
+                panelHeader.SizeChanged += (s, ev) =>
+                {
+                    if (_isLoaded && !IsDisposed && this.WindowState != FormWindowState.Minimized)
+                    {
+                        CenterHeaderControls();
+                    }
+                };
+                panelDeviceList.SizeChanged += (s, ev) => LayoutDeviceCardsForCurrentSize();
 
                 // Run tracked startup recovery before querying adapter/device state so load never races recovery
                 await _bluetoothManager.InitializeAsync(_cts.Token);
@@ -865,6 +853,10 @@ namespace bluetooth_turnon
                 {
                     // Revert and refresh from actual hardware state if toggle failed
                     await RefreshAdapterStateAsync();
+                    if (_currentUiState == AdapterUiState.Enabled)
+                    {
+                        await RefreshDevicesIfIdleAsync(force: true);
+                    }
                 }
                 else
                 {
@@ -1185,18 +1177,9 @@ namespace bluetooth_turnon
                     _emptyLabel.Visible = false;
                 }
 
-                int cardHeight = 72;
-                int totalHeight = devices.Count * cardHeight;
-                bool needsVerticalScroll = totalHeight > panelDeviceList.ClientSize.Height;
-                int availableWidth = panelDeviceList.Width;
-                int cardWidth = needsVerticalScroll
-                    ? (availableWidth - SystemInformation.VerticalScrollBarWidth)
-                    : availableWidth;
+                ComputeDeviceListMetrics(devices.Count, out int cardWidth, out int cardHeight, out int totalHeight, out int batteryColX);
 
                 string assetsDir = Path.Combine(Application.StartupPath, "assets");
-                const int batteryColWidth = 76;
-                const int rightPad = 10;
-                int batteryColX = cardWidth - batteryColWidth - rightPad;
 
                 // 1) Remove stale cards for devices no longer paired/present
                 var activeAddresses = new HashSet<ulong>();
@@ -1326,6 +1309,74 @@ namespace bluetooth_turnon
             panelDeviceList.HorizontalScroll.Visible = false;
         }
 
+        private void CenterHeaderControls()
+        {
+            if (IsDisposed || Disposing) return;
+
+            labelBluetooth.Left = 0;
+            labelBluetooth.Width = panelHeader.Width;
+            labelBluetooth.TextAlignment = ContentAlignment.MiddleCenter;
+
+            labelStatus.Left = 0;
+            labelStatus.Width = panelHeader.Width;
+            labelStatus.TextAlignment = ContentAlignment.MiddleCenter;
+
+            pictureBoxBT.Left = (panelHeader.Width - pictureBoxBT.Width) / 2;
+            on_off.Left = (panelHeader.Width - on_off.Width) / 2;
+
+            labelDevicesHeader.Width = Math.Max(0, this.ClientSize.Width - 40);
+
+            labelFooter.Left = 0;
+            labelFooter.Width = this.ClientSize.Width;
+            labelFooter.TextAlignment = ContentAlignment.MiddleCenter;
+        }
+
+        private void ComputeDeviceListMetrics(int deviceCount, out int cardWidth, out int cardHeight, out int totalHeight, out int batteryColX)
+        {
+            cardHeight = 72;
+            totalHeight = deviceCount * cardHeight;
+            bool needsVerticalScroll = totalHeight > panelDeviceList.ClientSize.Height;
+            int availableWidth = panelDeviceList.Width;
+            cardWidth = needsVerticalScroll
+                ? (availableWidth - SystemInformation.VerticalScrollBarWidth)
+                : availableWidth;
+            cardWidth = Math.Max(160, cardWidth);
+            const int batteryColWidth = 76;
+            const int rightPad = 10;
+            batteryColX = Math.Max(80, cardWidth - batteryColWidth - rightPad);
+        }
+
+        private void LayoutDeviceCardsForCurrentSize()
+        {
+            if (!_isLoaded || IsDisposed || !IsHandleCreated || this.WindowState == FormWindowState.Minimized || panelDeviceList.Width <= 0)
+                return;
+
+            if (_emptyLabel != null && !_emptyLabel.IsDisposed)
+            {
+                _emptyLabel.Width = panelDeviceList.ClientSize.Width;
+            }
+
+            if (_cardViews.Count == 0) return;
+
+            ComputeDeviceListMetrics(_cardViews.Count, out int cardWidth, out int cardHeight, out _, out int batteryColX);
+            panelDeviceList.SuspendLayout();
+            try
+            {
+                foreach (var view in _cardViews.Values)
+                {
+                    DeviceCardFactory.ResizeCardView(view, cardWidth, cardHeight, batteryColX);
+                }
+            }
+            finally
+            {
+                panelDeviceList.ResumeLayout(true);
+            }
+
+            panelDeviceList.HorizontalScroll.Maximum = 0;
+            panelDeviceList.HorizontalScroll.Enabled = false;
+            panelDeviceList.HorizontalScroll.Visible = false;
+        }
+
         private void ClearCardFeedbackHolds()
         {
             if (_cardFeedbackHolds.Count == 0) return;
@@ -1424,9 +1475,26 @@ namespace bluetooth_turnon
 
             if (this.IsDisposed || !this.IsHandleCreated) return;
 
-            if (result.Status == DeviceOperationStatus.Cancelled && result.Message == "Operation already in flight")
+            if (result.Status == DeviceOperationStatus.Cancelled)
             {
-                // Duplicate click ignored while operation is in flight
+                if (result.Message == "Operation already in flight" ||
+                    _isTogglingAdapter ||
+                    _cts.IsCancellationRequested ||
+                    _currentUiState != AdapterUiState.Enabled)
+                {
+                    // Duplicate click or cancelled due to adapter toggle/off/shutdown;
+                    // do not probe radio state mid-toggle or overwrite TurningOff/Disabled state.
+                    return;
+                }
+
+                try
+                {
+                    await RefreshDevicesIfIdleAsync(force: true);
+                }
+                catch (Exception ex)
+                {
+                    BluetoothManager.Log($"OnCardClick cancelled refresh exception: {ex.Message}");
+                }
                 return;
             }
 
@@ -1462,7 +1530,7 @@ namespace bluetooth_turnon
                 }
             }
 
-            if (!holdCancelled && !this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
+            if (!holdCancelled && !_isTogglingAdapter && !this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
             {
                 try
                 {

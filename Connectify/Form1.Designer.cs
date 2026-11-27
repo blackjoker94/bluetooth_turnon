@@ -131,6 +131,8 @@ namespace bluetooth_turnon
             // labelDevicesHeader
             // 
             this.labelDevicesHeader.AllowParentOverrides = false;
+            this.labelDevicesHeader.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.labelDevicesHeader.AutoEllipsis = false;
             this.labelDevicesHeader.Cursor = System.Windows.Forms.Cursors.Default;
             this.labelDevicesHeader.CursorType = System.Windows.Forms.Cursors.Default;
@@ -148,6 +150,8 @@ namespace bluetooth_turnon
             // 
             // panelHeader
             // 
+            this.panelHeader.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.panelHeader.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(24)))), ((int)(((byte)(24)))), ((int)(((byte)(34)))));
             this.panelHeader.Controls.Add(this.pictureBoxBT);
             this.panelHeader.Controls.Add(this.labelBluetooth);
@@ -173,6 +177,8 @@ namespace bluetooth_turnon
             // 
             // panelDivider
             // 
+            this.panelDivider.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.panelDivider.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(40)))), ((int)(((byte)(55)))));
             this.panelDivider.Location = new System.Drawing.Point(0, 258);
             this.panelDivider.Margin = new System.Windows.Forms.Padding(4);
@@ -195,6 +201,8 @@ namespace bluetooth_turnon
             // labelFooter
             // 
             this.labelFooter.AllowParentOverrides = false;
+            this.labelFooter.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.labelFooter.AutoEllipsis = false;
             this.labelFooter.AutoSize = false;
             this.labelFooter.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(18)))), ((int)(((byte)(18)))), ((int)(((byte)(24)))));
