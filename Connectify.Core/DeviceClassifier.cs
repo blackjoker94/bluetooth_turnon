@@ -29,22 +29,27 @@ namespace bluetooth_turnon
     /// </summary>
     public static class DeviceClassifier
     {
+        /// <summary>
+        /// Classifies a BLE device from its GAP Appearance category and sub-category.
+        /// Supports both WinRT 10-bit category codes (from BluetoothLEDevice.Appearance.Category)
+        /// and legacy unshifted 16-bit SIG base appearance values.
+        /// </summary>
         public static BluetoothDeviceType ClassifyByAppearance(ushort category, ushort subCategory)
         {
-            switch (category)
+            switch (NormalizeAppearanceCategory(category))
             {
-                case 0x03C0: // Human Interface Device
+                case 0x000F: // Human Interface Device (unshifted 0x03C0)
                     if (subCategory == 1) return BluetoothDeviceType.Keyboard;
                     if (subCategory == 2) return BluetoothDeviceType.Mouse;
                     if (subCategory == 3 || subCategory == 4) return BluetoothDeviceType.Controller;
                     return BluetoothDeviceType.Mouse;
-                case 0x0040: // Phone
+                case 0x0001: // Phone (unshifted 0x0040)
                     return BluetoothDeviceType.Phone;
-                case 0x0080: // Computer
+                case 0x0002: // Computer (unshifted 0x0080)
                     return BluetoothDeviceType.Computer;
-                case 0x00C0: // Watch / Wearable
+                case 0x0003: // Watch / Wearable (unshifted 0x00C0)
                     return BluetoothDeviceType.Smartwatch;
-                case 0x0840: // Media Player / Audio (subcategories, Fix Issue #32)
+                case 0x0021: // Audio Sink / Media Audio (unshifted 0x0840, Fix Issue #32)
                     switch (subCategory)
                     {
                         case 1: return BluetoothDeviceType.Earbuds;     // Wearable Audio / In-ear
@@ -53,7 +58,7 @@ namespace bluetooth_turnon
                         case 4: return BluetoothDeviceType.Speaker;     // Soundbar
                         default: return BluetoothDeviceType.AudioDevice;
                     }
-                case 0x0940: // Audio/Video Wearable Headset
+                case 0x0025: // Wearable Audio Device (unshifted 0x0940)
                     switch (subCategory)
                     {
                         case 1: return BluetoothDeviceType.Earbuds;     // In-ear / Earbuds
@@ -64,6 +69,24 @@ namespace bluetooth_turnon
                     }
                 default:
                     return BluetoothDeviceType.Unknown;
+            }
+        }
+
+        private static ushort NormalizeAppearanceCategory(ushort category)
+        {
+            // WinRT BluetoothLEAppearance.Category already shifts the 10-bit category right by 6 bits.
+            // Normalize known legacy unshifted 16-bit SIG base values so existing callers/tests stay compatible.
+            switch (category)
+            {
+                case 0x0040:
+                case 0x0080:
+                case 0x00C0:
+                case 0x03C0:
+                case 0x0840:
+                case 0x0940:
+                    return (ushort)(category >> 6);
+                default:
+                    return category;
             }
         }
 
