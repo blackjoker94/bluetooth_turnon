@@ -51,6 +51,7 @@ namespace bluetooth_turnon
 
         private AdapterUiState _currentUiState = AdapterUiState.NoAdapter;
         private bool _needsRefreshOnRestore = false;
+        private bool _isResetConfirmationOpen;
         private bool IsAppVisible => this.Visible && this.WindowState != FormWindowState.Minimized;
 
         private void SetUiState(AdapterUiState state)
@@ -478,7 +479,7 @@ namespace bluetooth_turnon
                     try
                     {
                         var previousState = _currentUiState;
-                        await RefreshAdapterStateAsync();
+                        await RefreshAdapterStateCoreAsync(forceRefresh: previousState == AdapterUiState.NoAdapter);
                         if (previousState == AdapterUiState.NoAdapter && _currentUiState == AdapterUiState.Enabled)
                         {
                             await RefreshDevicesIfIdleAsync(force: true);
@@ -599,6 +600,9 @@ namespace bluetooth_turnon
                 labelFooter.TextAlignment = ContentAlignment.MiddleCenter;
                 labelFooter.Text = "Connectify  v2.0";
 
+                // Run tracked startup recovery before querying adapter/device state so load never races recovery
+                await _bluetoothManager.InitializeAsync(_cts.Token);
+
                 // Detect actual Bluetooth adapter state on form load (Rule B-2)
                 await RefreshAdapterStateAsync();
 
@@ -613,11 +617,18 @@ namespace bluetooth_turnon
 
         // ── Adapter state ─────────────────────────────────────────────────────
 
-        private async Task RefreshAdapterStateAsync()
+        private Task RefreshAdapterStateAsync()
+        {
+            return RefreshAdapterStateCoreAsync(forceRefresh: false);
+        }
+
+        private async Task RefreshAdapterStateCoreAsync(bool forceRefresh)
         {
             try
             {
-                bool? isEnabled = await _bluetoothManager.GetAdapterStateAsync();
+                bool? isEnabled = forceRefresh
+                    ? await _bluetoothManager.ForceRefreshAdapterStateAsync()
+                    : await _bluetoothManager.GetAdapterStateAsync();
                 ApplyAdapterStateCore(isEnabled, refreshDevicesOnEnable: false);
             }
             catch
@@ -628,60 +639,74 @@ namespace bluetooth_turnon
 
         private async Task ResetBluetoothWithConfirmationAsync()
         {
-            if (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress)
+            if (_isResetConfirmationOpen || (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress))
             {
                 MessageBox.Show("A Bluetooth reset is already in progress.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            bool hasPeripherals = false;
-            string hidName = null;
-            BluetoothDeviceType hidType = BluetoothDeviceType.Unknown;
-
-            if (_devicePresenter != null)
+            _isResetConfirmationOpen = true;
+            try
             {
-                var checkResult = await _devicePresenter.CheckConnectedPeripheralsAsync(0).ConfigureAwait(true);
-                hasPeripherals = checkResult.hasPeripherals;
-                hidName = checkResult.name;
-                hidType = checkResult.type;
-            }
+                bool hasPeripherals = false;
+                string hidName = null;
+                BluetoothDeviceType hidType = BluetoothDeviceType.Unknown;
 
-            if (hasPeripherals)
-            {
-                var confirm = MessageBox.Show(
-                    $"Warning: An active input peripheral '{hidName}' ({hidType}) is currently connected.\n\n" +
-                    "Resetting Bluetooth will cycle adapter power and temporarily disconnect your mouse/keyboard.\n\n" +
-                    "Do you want to continue?",
-                    "Reset Bluetooth",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning);
-
-                if (confirm != DialogResult.Yes) return;
-            }
-            else
-            {
-                var confirm = MessageBox.Show(
-                    "Resetting Bluetooth will power cycle the adapter and temporarily disconnect all connected Bluetooth devices.\n\n" +
-                    "Do you want to continue?",
-                    "Reset Bluetooth",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
-
-                if (confirm != DialogResult.Yes) return;
-            }
-
-            SetUiState(AdapterUiState.Reconnecting);
-            bool resetOk = _devicePresenter != null
-                ? await _devicePresenter.ManualResetBluetoothAsync()
-                : (_bluetoothManager != null ? await _bluetoothManager.ManualResetBluetoothAsync() : false);
-            if (!this.IsDisposed && this.IsHandleCreated)
-            {
-                if (!resetOk)
+                if (_devicePresenter != null)
                 {
-                    MessageBox.Show("Bluetooth reset failed or was cancelled.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    var checkResult = await _devicePresenter.CheckConnectedPeripheralsAsync(0).ConfigureAwait(true);
+                    hasPeripherals = checkResult.hasPeripherals;
+                    hidName = checkResult.name;
+                    hidType = checkResult.type;
                 }
-                await RefreshAdapterStateAsync();
-                await RefreshDevicesIfIdleAsync(force: true);
+
+                if (hasPeripherals)
+                {
+                    var confirm = MessageBox.Show(
+                        $"Warning: An active input peripheral '{hidName}' ({hidType}) is currently connected.\n\n" +
+                        "Resetting Bluetooth will cycle adapter power and temporarily disconnect your mouse/keyboard.\n\n" +
+                        "Do you want to continue?",
+                        "Reset Bluetooth",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning);
+
+                    if (confirm != DialogResult.Yes) return;
+                }
+                else
+                {
+                    var confirm = MessageBox.Show(
+                        "Resetting Bluetooth will power cycle the adapter and temporarily disconnect all connected Bluetooth devices.\n\n" +
+                        "Do you want to continue?",
+                        "Reset Bluetooth",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question);
+
+                    if (confirm != DialogResult.Yes) return;
+                }
+
+                if (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress)
+                {
+                    MessageBox.Show("A Bluetooth reset is already in progress.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                SetUiState(AdapterUiState.Reconnecting);
+                bool resetOk = _devicePresenter != null
+                    ? await _devicePresenter.ManualResetBluetoothAsync()
+                    : (_bluetoothManager != null ? await _bluetoothManager.ManualResetBluetoothAsync() : false);
+                if (!this.IsDisposed && this.IsHandleCreated)
+                {
+                    if (!resetOk)
+                    {
+                        MessageBox.Show("Bluetooth reset failed or was cancelled.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    await RefreshAdapterStateAsync();
+                    await RefreshDevicesIfIdleAsync(force: true);
+                }
+            }
+            finally
+            {
+                _isResetConfirmationOpen = false;
             }
         }
 

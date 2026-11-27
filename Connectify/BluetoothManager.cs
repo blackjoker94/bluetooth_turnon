@@ -296,7 +296,16 @@ namespace bluetooth_turnon
         private readonly IBatteryService _batteryService;
         private readonly IDeviceEnumerator _deviceEnumerator;
         private readonly IConnectionService _connectionService;
-        private bool _disposed;
+        private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
+        private readonly object _startupLock = new object();
+        private Task _startupRecoveryTask;
+        private readonly EventHandler<AdapterStateChangedEventArgs> _adapterStateChangedHandler;
+        private readonly EventHandler<DeviceOperationProgressEventArgs> _radioProgressHandler;
+        private readonly EventHandler<DeviceOperationProgressEventArgs> _connProgressHandler;
+        private readonly EventHandler _deviceConnectionChangedHandler;
+        private readonly Action<ulong, int?> _batteryUpdatedHandler;
+        private readonly Action<string> _radioTurnedOffHandler;
+        private volatile bool _disposed;
 
         public event EventHandler<AdapterStateChangedEventArgs> AdapterStateChanged;
         public event EventHandler DeviceConnectionChanged;
@@ -352,22 +361,19 @@ namespace bluetooth_turnon
             }
 
             // Wire events
-            _radioService.AdapterStateChanged += (s, e) => AdapterStateChanged?.Invoke(this, e);
-            _radioService.OperationProgressChanged += (s, e) => OperationProgressChanged?.Invoke(this, e);
-            _connectionService.OperationProgressChanged += (s, e) => OperationProgressChanged?.Invoke(this, e);
-            _deviceEnumerator.DeviceConnectionChanged += (s, e) => DeviceConnectionChanged?.Invoke(this, e);
-
-            if (_batteryService is BatteryService bs)
+            _adapterStateChangedHandler = (s, e) => { if (!_disposed) AdapterStateChanged?.Invoke(this, e); };
+            _radioProgressHandler = (s, e) => { if (!_disposed) OperationProgressChanged?.Invoke(this, e); };
+            _connProgressHandler = (s, e) => { if (!_disposed) OperationProgressChanged?.Invoke(this, e); };
+            _deviceConnectionChangedHandler = (s, e) => { if (!_disposed) DeviceConnectionChanged?.Invoke(this, e); };
+            _batteryUpdatedHandler = (addr, lvl) =>
             {
-                bs.BatteryUpdated += (addr, lvl) =>
-                {
-                    _deviceEnumerator?.InvalidateDeviceSnapshotCache();
-                    DeviceConnectionChanged?.Invoke(this, EventArgs.Empty);
-                };
-            }
-
-            _radioService.RadioTurnedOff += (reason) =>
+                if (_disposed) return;
+                _deviceEnumerator?.InvalidateDeviceSnapshotCache();
+                DeviceConnectionChanged?.Invoke(this, EventArgs.Empty);
+            };
+            _radioTurnedOffHandler = (reason) =>
             {
+                if (_disposed) return;
                 if (!_radioService.IsRadioBounceInProgress || _radioService.UserRequestedAdapterOff)
                 {
                     CancelDeviceOperations(userRequestedAdapterOff: false);
@@ -376,15 +382,81 @@ namespace bluetooth_turnon
                 _batteryService.HandleAdapterTurnedOff();
             };
 
-            Task.Run(async () =>
+            _radioService.AdapterStateChanged += _adapterStateChangedHandler;
+            _radioService.OperationProgressChanged += _radioProgressHandler;
+            _connectionService.OperationProgressChanged += _connProgressHandler;
+            _deviceEnumerator.DeviceConnectionChanged += _deviceConnectionChangedHandler;
+            _batteryService.BatteryUpdated += _batteryUpdatedHandler;
+            _radioService.RadioTurnedOff += _radioTurnedOffHandler;
+        }
+
+        /// <summary>
+        /// Runs tracked startup crash-recovery (incomplete radio bounce / pending profile restores)
+        /// once, before UI load queries adapter/device state.
+        /// </summary>
+        public Task InitializeAsync(CancellationToken ct = default)
+        {
+            if (_disposed) return Task.CompletedTask;
+
+            Task task;
+            lock (_startupLock)
             {
-                await RadioService.CheckAndRecoverIncompleteBounceAsync(_radioService).ConfigureAwait(false);
-                ClassicAudioConnectionStrategy.RecoverPendingProfileRestores();
-            });
+                if (_disposed) return Task.CompletedTask;
+                if (_startupRecoveryTask == null)
+                {
+                    _startupRecoveryTask = RunStartupRecoveryAsync(ct);
+                }
+                task = _startupRecoveryTask;
+            }
+            return task;
+        }
+
+        private async Task RunStartupRecoveryAsync(CancellationToken ct)
+        {
+            CancellationTokenSource linkedCts = null;
+            try
+            {
+                lock (_startupLock)
+                {
+                    if (_disposed) return;
+                    linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+                }
+
+                var token = linkedCts.Token;
+                if (token.IsCancellationRequested || _disposed) return;
+
+                await RadioService.CheckAndRecoverIncompleteBounceAsync(_radioService, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || _disposed) return;
+
+                await Task.Run(() => ClassicAudioConnectionStrategy.RecoverPendingProfileRestores(), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"Startup recovery note: {ex.Message}");
+            }
+            finally
+            {
+                try { linkedCts?.Dispose(); } catch { }
+            }
         }
 
         public async Task<bool?> GetAdapterStateAsync(CancellationToken ct = default)
         {
+            return await _radioService.GetAdapterStateAsync(ct).ConfigureAwait(false);
+        }
+
+        internal async Task<bool?> ForceRefreshAdapterStateAsync(CancellationToken ct = default)
+        {
+            if (_radioService.BluetoothRadio == null || _radioService.BluetoothRadio.State == Windows.Devices.Radios.RadioState.Unknown)
+            {
+                await _radioService.GetBluetoothRadioAsync(ct, forceRefresh: true).ConfigureAwait(false);
+            }
             return await _radioService.GetAdapterStateAsync(ct).ConfigureAwait(false);
         }
 
@@ -475,8 +547,47 @@ namespace bluetooth_turnon
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            CancellationTokenSource ctsToDispose;
+            Task startupTask;
+            lock (_startupLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                ctsToDispose = _disposeCts;
+                startupTask = _startupRecoveryTask;
+            }
+
+            try { ctsToDispose?.Cancel(); } catch { }
+            if (startupTask == null || startupTask.IsCompleted)
+            {
+                try { ctsToDispose?.Dispose(); } catch { }
+            }
+            else
+            {
+                startupTask.ContinueWith(_ =>
+                {
+                    try { ctsToDispose?.Dispose(); } catch { }
+                }, TaskScheduler.Default);
+            }
+
+            if (_radioService != null)
+            {
+                _radioService.AdapterStateChanged -= _adapterStateChangedHandler;
+                _radioService.OperationProgressChanged -= _radioProgressHandler;
+                _radioService.RadioTurnedOff -= _radioTurnedOffHandler;
+            }
+            if (_connectionService != null)
+            {
+                _connectionService.OperationProgressChanged -= _connProgressHandler;
+            }
+            if (_deviceEnumerator != null)
+            {
+                _deviceEnumerator.DeviceConnectionChanged -= _deviceConnectionChangedHandler;
+            }
+            if (_batteryService != null)
+            {
+                _batteryService.BatteryUpdated -= _batteryUpdatedHandler;
+            }
 
             try { (_batteryService as IDisposable)?.Dispose(); } catch { }
             try { _deviceEnumerator?.Dispose(); } catch { }

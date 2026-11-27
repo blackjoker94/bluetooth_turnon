@@ -98,8 +98,14 @@ namespace bluetooth_turnon.Services
             return false;
         }
 
-        public static async Task<bool> CheckAndRecoverIncompleteBounceAsync(IRadioService radioService = null)
+        public static Task<bool> CheckAndRecoverIncompleteBounceAsync(IRadioService radioService = null)
         {
+            return CheckAndRecoverIncompleteBounceAsync(radioService, CancellationToken.None);
+        }
+
+        public static async Task<bool> CheckAndRecoverIncompleteBounceAsync(IRadioService radioService, CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested) return false;
             try
             {
                 using (var key = Registry.CurrentUser.OpenSubKey(ConnectifyRegistrySubKey, true))
@@ -122,21 +128,23 @@ namespace bluetooth_turnon.Services
                                 Radio radio = null;
                                 if (radioService != null)
                                 {
-                                    radio = await radioService.GetBluetoothRadioAsync(CancellationToken.None, forceRefresh: true).ConfigureAwait(false);
+                                    radio = await radioService.GetBluetoothRadioAsync(ct, forceRefresh: true).ConfigureAwait(false);
                                 }
                                 else
                                 {
-                                    var adapter = await BluetoothAdapter.GetDefaultAsync().AsTask().ConfigureAwait(false);
+                                    var adapter = await BluetoothAdapter.GetDefaultAsync().AsTask(ct).ConfigureAwait(false);
                                     if (adapter != null)
                                     {
-                                        radio = await adapter.GetRadioAsync().AsTask().ConfigureAwait(false);
+                                        radio = await adapter.GetRadioAsync().AsTask(ct).ConfigureAwait(false);
                                     }
                                 }
+
+                                if (ct.IsCancellationRequested) return false;
 
                                 if (radio != null && radio.State != RadioState.On)
                                 {
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "Startup: Bluetooth radio is OFF after incomplete bounce. Restoring radio power to ON...");
-                                    var status = await radio.SetStateAsync(RadioState.On).AsTask(CancellationToken.None).ConfigureAwait(false);
+                                    var status = await radio.SetStateAsync(RadioState.On).AsTask(ct).ConfigureAwait(false);
                                     restored = (status == RadioAccessStatus.Allowed);
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Startup: Restored radio to ON, status={status}, success={restored}");
                                 }
@@ -146,6 +154,11 @@ namespace bluetooth_turnon.Services
                                     restored = true;
                                 }
                             }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "Startup: Incomplete bounce recovery cancelled.");
+                            return false;
                         }
                         catch (Exception ex)
                         {
@@ -173,11 +186,13 @@ namespace bluetooth_turnon.Services
 
         private readonly SemaphoreSlim _radioInitSemaphore = new SemaphoreSlim(1, 1);
         private readonly SemaphoreSlim _adapterToggleSemaphore = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _manualResetSemaphore = new SemaphoreSlim(1, 1);
 
         private volatile Radio _bluetoothRadio;
         private volatile bool _radioDiscoveryAttempted;
         private volatile bool _userRequestedAdapterOff;
-        private bool _disposed;
+        private int _offNotifiedForCurrentOff;
+        private volatile bool _disposed;
 
         public event EventHandler<AdapterStateChangedEventArgs> AdapterStateChanged;
         public event EventHandler<DeviceOperationProgressEventArgs> OperationProgressChanged;
@@ -247,6 +262,8 @@ namespace bluetooth_turnon.Services
             await _radioInitSemaphore.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                if (_disposed) return null;
+
                 existingRadio = _bluetoothRadio;
                 if (!forceRefresh && existingRadio != null && existingRadio.State != RadioState.Unknown)
                 {
@@ -269,6 +286,7 @@ namespace bluetooth_turnon.Services
                 _radioDiscoveryAttempted = true;
 
                 await EnsureBthServRunningAsync().ConfigureAwait(false);
+                if (_disposed) return null;
 
                 // 1. Primary: Try via BluetoothAdapter.GetDefaultAsync()
                 try
@@ -279,9 +297,11 @@ namespace bluetooth_turnon.Services
                     {
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "BluetoothAdapter found. Calling GetRadioAsync()...");
                         var radio = await adapter.GetRadioAsync().AsTask(ct).ConfigureAwait(false);
+                        if (_disposed) return null;
                         if (radio != null && radio.State != RadioState.Unknown)
                         {
                             _bluetoothRadio = radio;
+                            Interlocked.Exchange(ref _offNotifiedForCurrentOff, radio.State == RadioState.On ? 0 : (IsRadioBounceInProgress ? 0 : 1));
                             _bluetoothRadio.StateChanged += BluetoothRadio_StateChanged;
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Found Bluetooth Radio via Adapter: '{radio.Name}', State={radio.State}");
                             if (wasAbsent)
@@ -309,11 +329,13 @@ namespace bluetooth_turnon.Services
                 // 2. Secondary: Try Radio.GetRadiosAsync()
                 try
                 {
+                    if (_disposed) return null;
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "Calling Radio.RequestAccessAsync()");
                     var access = await Radio.RequestAccessAsync().AsTask(ct).ConfigureAwait(false);
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"Radio.RequestAccessAsync returned: {access}");
 
                     var radios = await Radio.GetRadiosAsync().AsTask(ct).ConfigureAwait(false);
+                    if (_disposed) return null;
                     if (radios != null)
                     {
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"Radio.GetRadiosAsync returned {radios.Count} radios");
@@ -323,6 +345,7 @@ namespace bluetooth_turnon.Services
                             if (radio.Kind == RadioKind.Bluetooth && radio.State != RadioState.Unknown)
                             {
                                 _bluetoothRadio = radio;
+                                Interlocked.Exchange(ref _offNotifiedForCurrentOff, radio.State == RadioState.On ? 0 : (IsRadioBounceInProgress ? 0 : 1));
                                 _bluetoothRadio.StateChanged += BluetoothRadio_StateChanged;
                                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Found Bluetooth Radio via GetRadiosAsync: '{radio.Name}', State={radio.State}");
                                 if (wasAbsent)
@@ -354,35 +377,87 @@ namespace bluetooth_turnon.Services
             }
         }
 
-        private void BluetoothRadio_StateChanged(Radio sender, object args)
+        private void TryNotifyRadioTurnedOff(string reason)
+        {
+            if (Interlocked.CompareExchange(ref _offNotifiedForCurrentOff, 1, 0) == 0)
+            {
+                RadioTurnedOff?.Invoke(reason);
+            }
+        }
+
+        private async void BluetoothRadio_StateChanged(Radio sender, object args)
         {
             try
             {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"BluetoothRadio_StateChanged event received. State={sender.State}");
-                if (sender.State == RadioState.Unknown)
+                if (sender == null || _disposed) return;
+
+                RadioState state = sender.State;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"BluetoothRadio_StateChanged event received. State={state}");
+                if (state == RadioState.Unknown)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "BluetoothRadio_StateChanged: Radio state is Unknown (adapter unplugged or reset). Invalidating cached radio.");
                     try { sender.StateChanged -= BluetoothRadio_StateChanged; } catch { }
-                    _bluetoothRadio = null;
-                    _radioDiscoveryAttempted = false;
 
-                    RadioTurnedOff?.Invoke("adapter removed");
-                    AdapterStateChanged?.Invoke(this, new AdapterStateChangedEventArgs(null, "No Adapter"));
+                    bool semaphoreAcquired = false;
+                    bool radioCleared = false;
+                    try
+                    {
+                        semaphoreAcquired = _radioInitSemaphore.Wait(0);
+                        if (!semaphoreAcquired)
+                        {
+                            await _radioInitSemaphore.WaitAsync().ConfigureAwait(false);
+                            semaphoreAcquired = true;
+                        }
+
+                        if (_disposed) return;
+
+                        if (ReferenceEquals(_bluetoothRadio, sender))
+                        {
+                            _bluetoothRadio = null;
+                            _radioDiscoveryAttempted = false;
+                            radioCleared = true;
+                        }
+                        else if (_bluetoothRadio == null)
+                        {
+                            _radioDiscoveryAttempted = false;
+                        }
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return;
+                    }
+                    finally
+                    {
+                        if (semaphoreAcquired)
+                        {
+                            SafeRelease(_radioInitSemaphore);
+                        }
+                    }
+
+                    if (radioCleared)
+                    {
+                        TryNotifyRadioTurnedOff("adapter removed");
+                        AdapterStateChanged?.Invoke(this, new AdapterStateChangedEventArgs(null, "No Adapter"));
+                    }
                     return;
                 }
 
-                bool isEnabled = (sender.State == RadioState.On);
+                if (!ReferenceEquals(_bluetoothRadio, sender) || _disposed) return;
+
+                bool isEnabled = (state == RadioState.On);
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"BluetoothRadio_StateChanged: isEnabled={isEnabled}");
 
                 if (isEnabled)
                 {
+                    Interlocked.Exchange(ref _offNotifiedForCurrentOff, 0);
                     _userRequestedAdapterOff = false;
                 }
                 else
                 {
                     if (!IsRadioBounceInProgress || _userRequestedAdapterOff)
                     {
-                        RadioTurnedOff?.Invoke("external radio off");
+                        string reason = _userRequestedAdapterOff ? "adapter off" : "external radio off";
+                        TryNotifyRadioTurnedOff(reason);
                     }
                 }
 
@@ -402,7 +477,7 @@ namespace bluetooth_turnon.Services
                 var radio = _bluetoothRadio;
                 if (radio == null || radio.State == RadioState.Unknown)
                 {
-                    radio = await GetBluetoothRadioAsync(ct, forceRefresh: true).ConfigureAwait(false);
+                    radio = await GetBluetoothRadioAsync(ct, forceRefresh: false).ConfigureAwait(false);
                 }
 
                 if (radio != null && radio.State != RadioState.Unknown)
@@ -473,6 +548,10 @@ namespace bluetooth_turnon.Services
             if (!enable && radio.State == RadioState.Off)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "SetAdapterStateAsync(OFF): Radio is already in Off state. Syncing UI event.");
+                if (isUserInitiated)
+                {
+                    TryNotifyRadioTurnedOff("adapter off");
+                }
                 AdapterStateChanged?.Invoke(this, new AdapterStateChangedEventArgs(false));
                 return true;
             }
@@ -489,9 +568,13 @@ namespace bluetooth_turnon.Services
 
                 if (success)
                 {
-                    if (!enable && isUserInitiated)
+                    if (enable)
                     {
-                        RadioTurnedOff?.Invoke("adapter off");
+                        Interlocked.Exchange(ref _offNotifiedForCurrentOff, 0);
+                    }
+                    else if (isUserInitiated)
+                    {
+                        TryNotifyRadioTurnedOff("adapter off");
                     }
                 }
                 else
@@ -525,6 +608,22 @@ namespace bluetooth_turnon.Services
             if (_disposed) return false;
             if (ct.IsCancellationRequested) return false;
 
+            bool lockAcquired;
+            try
+            {
+                lockAcquired = _manualResetSemaphore.Wait(0);
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+
+            if (!lockAcquired)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "ManualResetBluetoothAsync: Another reset is already in progress. Ignoring duplicate call.");
+                return false;
+            }
+
             IsRadioBounceInProgress = true;
             SetBounceInProgressMarker(true);
             bool radioTurnedOffByBounce = false;
@@ -533,11 +632,29 @@ namespace bluetooth_turnon.Services
 
             try
             {
-                if (_bluetoothRadio == null || _bluetoothRadio.State != RadioState.On)
+                var radio = _bluetoothRadio;
+                if (radio == null || radio.State == RadioState.Unknown)
                 {
-                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "ManualResetBluetoothAsync: Adapter is OFF or absent. Turning adapter ON...");
+                    radio = await GetBluetoothRadioAsync(ct, forceRefresh: true).ConfigureAwait(false);
+                }
+
+                if (radio == null || radio.State == RadioState.Unknown)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, "ManualResetBluetoothAsync: Adapter is absent; cannot reset.");
+                    return false;
+                }
+
+                if (radio.State != RadioState.On)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "ManualResetBluetoothAsync: Adapter is OFF. Turning adapter ON...");
                     onSuccess = await SetAdapterStateAsync(true, ct, isUserInitiated: true).ConfigureAwait(false);
                     return onSuccess;
+                }
+
+                if (_userRequestedAdapterOff)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "ManualResetBluetoothAsync: aborted before cycle because user requested adapter OFF.");
+                    return false;
                 }
 
                 bool offSuccess = await SetAdapterStateAsync(false, ct, isUserInitiated: false).ConfigureAwait(false);
@@ -616,6 +733,7 @@ namespace bluetooth_turnon.Services
 
                 SetBounceInProgressMarker(false);
                 IsRadioBounceInProgress = false;
+                SafeRelease(_manualResetSemaphore);
 
                 try
                 {
@@ -652,6 +770,7 @@ namespace bluetooth_turnon.Services
 
             try { _radioInitSemaphore.Dispose(); } catch { }
             try { _adapterToggleSemaphore.Dispose(); } catch { }
+            try { _manualResetSemaphore.Dispose(); } catch { }
         }
     }
 }
