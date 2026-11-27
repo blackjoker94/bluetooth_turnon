@@ -43,15 +43,16 @@ namespace bluetooth_turnon.Services
             _classicAudioStrategy = new ClassicAudioConnectionStrategy(
                 radioService,
                 batteryService,
-                addr =>
+                peripheralsChecker: null,
+                progressNotifier: (addr, msg) => OperationProgressChanged?.Invoke(this, new DeviceOperationProgressEventArgs(addr, msg)));
+            _classicAudioStrategy.SetAsyncPeripheralsChecker(async (addr, ct) =>
+            {
+                if (_deviceEnumerator != null)
                 {
-                    if (_deviceEnumerator != null && _deviceEnumerator.HasConnectedPeripherals(addr, out string pName, out BluetoothDeviceType pType))
-                    {
-                        return (true, pName, pType);
-                    }
-                    return (false, null, BluetoothDeviceType.Unknown);
-                },
-                (addr, msg) => OperationProgressChanged?.Invoke(this, new DeviceOperationProgressEventArgs(addr, msg)));
+                    return await _deviceEnumerator.CheckConnectedPeripheralsAsync(addr, ct).ConfigureAwait(false);
+                }
+                return (false, null, BluetoothDeviceType.Unknown);
+            });
             _classicHidStrategy = new ClassicHidConnectionStrategy(batteryService);
         }
 
@@ -171,10 +172,9 @@ namespace bluetooth_turnon.Services
                 return DeviceOperationResult.Cancelled("ConnectionService is disposed");
             }
 
-            if (_radioService.BluetoothRadio == null || _radioService.BluetoothRadio.State != RadioState.On)
+            if (ct.IsCancellationRequested)
             {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ConnectDeviceAsync: Bluetooth adapter is OFF or absent. Aborting connection for {address:X12}.");
-                return DeviceOperationResult.RadioOff("Bluetooth adapter is OFF or absent");
+                return DeviceOperationResult.Cancelled("Operation was cancelled");
             }
 
             CancellationTokenSource linkedCts;
@@ -190,6 +190,35 @@ namespace bluetooth_turnon.Services
             using (linkedCts)
             {
                 var token = linkedCts.Token;
+
+                var radio = _radioService.BluetoothRadio;
+                if (radio == null || radio.State == RadioState.Unknown)
+                {
+                    try
+                    {
+                        radio = await _radioService.GetBluetoothRadioAsync(token, forceRefresh: true).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return DeviceOperationResult.Cancelled("Cancelled while checking Bluetooth adapter");
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return DeviceOperationResult.Cancelled("RadioService is disposed");
+                    }
+                }
+
+                if (_disposed || token.IsCancellationRequested)
+                {
+                    return DeviceOperationResult.Cancelled("Operation was cancelled");
+                }
+
+                if (radio == null || radio.State != RadioState.On)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ConnectDeviceAsync: Bluetooth adapter is OFF or absent. Aborting connection for {address:X12}.");
+                    return DeviceOperationResult.RadioOff("Bluetooth adapter is OFF or absent");
+                }
+
                 var sem = GetDeviceSemaphore(address);
                 try
                 {

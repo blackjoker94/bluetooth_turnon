@@ -283,10 +283,8 @@ namespace bluetooth_turnon.Services
                     _bluetoothRadio = null;
                 }
 
-                _radioDiscoveryAttempted = true;
-
                 await EnsureBthServRunningAsync().ConfigureAwait(false);
-                if (_disposed) return null;
+                if (_disposed || ct.IsCancellationRequested) return null;
 
                 // 1. Primary: Try via BluetoothAdapter.GetDefaultAsync()
                 try
@@ -301,6 +299,7 @@ namespace bluetooth_turnon.Services
                         if (radio != null && radio.State != RadioState.Unknown)
                         {
                             _bluetoothRadio = radio;
+                            _radioDiscoveryAttempted = true;
                             Interlocked.Exchange(ref _offNotifiedForCurrentOff, radio.State == RadioState.On ? 0 : (IsRadioBounceInProgress ? 0 : 1));
                             _bluetoothRadio.StateChanged += BluetoothRadio_StateChanged;
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Found Bluetooth Radio via Adapter: '{radio.Name}', State={radio.State}");
@@ -321,6 +320,11 @@ namespace bluetooth_turnon.Services
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "BluetoothAdapter.GetDefaultAsync() returned null");
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetBluetoothRadioAsync cancelled during BluetoothAdapter probe.");
+                    return null;
+                }
                 catch (Exception ex)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"BluetoothAdapter path exception: {ex.Message}");
@@ -329,7 +333,7 @@ namespace bluetooth_turnon.Services
                 // 2. Secondary: Try Radio.GetRadiosAsync()
                 try
                 {
-                    if (_disposed) return null;
+                    if (_disposed || ct.IsCancellationRequested) return null;
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "Calling Radio.RequestAccessAsync()");
                     var access = await Radio.RequestAccessAsync().AsTask(ct).ConfigureAwait(false);
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"Radio.RequestAccessAsync returned: {access}");
@@ -345,6 +349,7 @@ namespace bluetooth_turnon.Services
                             if (radio.Kind == RadioKind.Bluetooth && radio.State != RadioState.Unknown)
                             {
                                 _bluetoothRadio = radio;
+                                _radioDiscoveryAttempted = true;
                                 Interlocked.Exchange(ref _offNotifiedForCurrentOff, radio.State == RadioState.On ? 0 : (IsRadioBounceInProgress ? 0 : 1));
                                 _bluetoothRadio.StateChanged += BluetoothRadio_StateChanged;
                                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Found Bluetooth Radio via GetRadiosAsync: '{radio.Name}', State={radio.State}");
@@ -358,11 +363,19 @@ namespace bluetooth_turnon.Services
                         }
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetBluetoothRadioAsync cancelled during Radio.GetRadiosAsync probe.");
+                    return null;
+                }
                 catch (Exception ex)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"Radio.GetRadiosAsync path exception: {ex.Message}");
                 }
 
+                if (ct.IsCancellationRequested) return null;
+
+                _radioDiscoveryAttempted = true;
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "No Bluetooth Radio found by any method.");
                 return null;
             }
