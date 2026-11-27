@@ -711,6 +711,8 @@ namespace bluetooth_turnon
 
         private void BluetoothManager_OperationProgressChanged(object sender, DeviceOperationProgressEventArgs e)
         {
+            if (e == null) return;
+
             SafeBeginInvoke(() =>
             {
                 bool bounceRunning = _devicePresenter != null ? _devicePresenter.IsRadioBounceInProgress : (_bluetoothManager != null && _bluetoothManager.IsRadioBounceInProgress);

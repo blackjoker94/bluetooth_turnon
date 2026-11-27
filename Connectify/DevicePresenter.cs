@@ -9,11 +9,23 @@ namespace bluetooth_turnon
 {
     public sealed class DeviceOperationRecord
     {
+        private readonly object _statusLock = new object();
+        private string _statusText;
+        private Color _statusColor;
+
         public long OperationId { get; }
         public ulong Address { get; }
         public bool UserIntentConnect { get; }
-        public string StatusText { get; set; }
-        public Color StatusColor { get; set; }
+        public string StatusText
+        {
+            get { lock (_statusLock) { return _statusText; } }
+            set { lock (_statusLock) { _statusText = value; } }
+        }
+        public Color StatusColor
+        {
+            get { lock (_statusLock) { return _statusColor; } }
+            set { lock (_statusLock) { _statusColor = value; } }
+        }
         public DateTime StartTimeUtc { get; }
         public CancellationTokenSource Cts { get; }
 
@@ -22,10 +34,28 @@ namespace bluetooth_turnon
             OperationId = operationId;
             Address = address;
             UserIntentConnect = userIntentConnect;
-            StatusText = statusText;
-            StatusColor = statusColor;
+            _statusText = statusText;
+            _statusColor = statusColor;
             StartTimeUtc = DateTime.UtcNow;
             Cts = cts;
+        }
+
+        public void GetStatus(out string text, out Color color)
+        {
+            lock (_statusLock)
+            {
+                text = _statusText;
+                color = _statusColor;
+            }
+        }
+
+        public void SetStatus(string text, Color color)
+        {
+            lock (_statusLock)
+            {
+                _statusText = text;
+                _statusColor = color;
+            }
         }
     }
 
@@ -100,8 +130,7 @@ namespace bluetooth_turnon
         {
             if (_activeOperations.TryGetValue(address, out var val))
             {
-                text = val.StatusText;
-                color = val.StatusColor;
+                val.GetStatus(out text, out color);
                 return true;
             }
             text = null;
@@ -119,10 +148,23 @@ namespace bluetooth_turnon
                 a => new DeviceOperationRecord(0, a, false, text, color, null),
                 (a, existing) =>
                 {
-                    existing.StatusText = text;
-                    existing.StatusColor = color;
+                    existing.SetStatus(text, color);
                     return existing;
                 });
+        }
+
+        /// <summary>
+        /// Updates the status text and color only if an operation for <paramref name="address"/> is currently active.
+        /// Returns false when no operation is in flight, preventing late progress callbacks from creating orphan entries.
+        /// </summary>
+        public bool TryUpdateInFlightStatus(ulong address, string text, Color color)
+        {
+            if (_activeOperations.TryGetValue(address, out var existing))
+            {
+                existing.SetStatus(text, color);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
