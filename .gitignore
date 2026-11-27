@@ -7,5 +7,10 @@
 *.sln.docstates
 packages/
 Dependencies/
+!Connectify/Dependencies/
 Licenses/
+TestResults/
+*.trx
 *.zip
+app_log.txt
+*.log
