@@ -81,7 +81,7 @@ namespace bluetooth_turnon.Services
 
         private readonly IRadioService _radioService;
         private readonly IBatteryService _batteryService;
-        private readonly Func<ulong, (bool hasPeripherals, string name, BluetoothDeviceType type)> _peripheralsChecker;
+        private Func<ulong, CancellationToken, Task<(bool hasPeripherals, string name, BluetoothDeviceType type)>> _asyncPeripheralsChecker;
         private readonly Action<ulong, string> _progressNotifier;
 
         public ClassicAudioConnectionStrategy(
@@ -92,8 +92,17 @@ namespace bluetooth_turnon.Services
         {
             _radioService = radioService ?? throw new ArgumentNullException(nameof(radioService));
             _batteryService = batteryService;
-            _peripheralsChecker = peripheralsChecker;
+            if (peripheralsChecker != null)
+            {
+                _asyncPeripheralsChecker = (addr, _) => Task.FromResult(peripheralsChecker(addr));
+            }
             _progressNotifier = progressNotifier;
+        }
+
+        internal void SetAsyncPeripheralsChecker(
+            Func<ulong, CancellationToken, Task<(bool hasPeripherals, string name, BluetoothDeviceType type)>> asyncPeripheralsChecker)
+        {
+            _asyncPeripheralsChecker = asyncPeripheralsChecker;
         }
 
         public bool CanHandle(ConnectionRoute route) => route == ConnectionRoute.ClassicWithAudio;
@@ -884,15 +893,12 @@ namespace bluetooth_turnon.Services
                                 try
                                 {
                                     device.SetServiceState(profile, true);
+                                    ClearPendingProfileRestore(address, profile);
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) restored for '{targetDeviceName}'");
                                 }
                                 catch (Exception ex)
                                 {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) cleanup note: {ex.Message}");
-                                }
-                                finally
-                                {
-                                    ClearPendingProfileRestore(address, profile);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  SetServiceState({profile}, true) cleanup note (keeping pending restore marker): {ex.Message}");
                                 }
                             }
                         }
@@ -946,9 +952,9 @@ namespace bluetooth_turnon.Services
                         return DeviceOperationResult.Failed("Automatic radio bounce is disabled by default.");
                     }
 
-                    if (_peripheralsChecker != null)
+                    if (_asyncPeripheralsChecker != null)
                     {
-                        var periph = _peripheralsChecker(address);
+                        var periph = await _asyncPeripheralsChecker(address, ct).ConfigureAwait(false);
                         if (periph.hasPeripherals)
                         {
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectAsync: Connected input peripheral '{periph.name}' ({periph.type}) detected. Skipping Step 6 (Radio Bounce).");
