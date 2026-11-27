@@ -24,6 +24,7 @@ namespace bluetooth_turnon.Services
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectBleDeviceAsync called for {address:X12}");
             BluetoothLEDevice bleDevice = null;
+            GattSession bleSession = null;
             GattDeviceServicesResult gattResult = null;
             bool success = false;
             try
@@ -46,6 +47,7 @@ namespace bluetooth_turnon.Services
 
                 if (bleDevice.ConnectionStatus == BluetoothConnectionStatus.Connected)
                 {
+                    ct.ThrowIfCancellationRequested();
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectBleDeviceAsync: '{bleName}' is already connected. Storing handle.");
                     _connectionService.ConnectedBleDevices.AddOrUpdate(address, bleDevice, (_, prev) =>
                     {
@@ -83,6 +85,30 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ConnectBleDeviceAsync: Verify attempt {attempt}/5: ConnectionStatus={bleDevice.ConnectionStatus}");
                     if (bleDevice.ConnectionStatus == BluetoothConnectionStatus.Connected)
                     {
+                        try
+                        {
+                            bleSession = await GattSession.FromDeviceIdAsync(bleDevice.BluetoothDeviceId).AsTask(ct).ConfigureAwait(false);
+                            if (bleSession != null)
+                            {
+                                bleSession.MaintainConnection = true;
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            if (bleSession != null)
+                            {
+                                try { bleSession.MaintainConnection = false; bleSession.Dispose(); } catch { }
+                                bleSession = null;
+                            }
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ConnectBleDeviceAsync: GattSession initialization note: {ex.Message}");
+                        }
+
+                        ct.ThrowIfCancellationRequested();
+
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectBleDeviceAsync: '{bleName}' connected successfully on attempt {attempt}/5. Storing handle.");
                         _connectionService.ConnectedBleDevices.AddOrUpdate(address, bleDevice, (_, prev) =>
                         {
@@ -90,23 +116,17 @@ namespace bluetooth_turnon.Services
                             return bleDevice;
                         });
 
-                        try
+                        if (bleSession != null)
                         {
-                            var session = await GattSession.FromDeviceIdAsync(bleDevice.BluetoothDeviceId).AsTask(ct).ConfigureAwait(false);
-                            if (session != null)
+                            _connectionService.ConnectedBleSessions.AddOrUpdate(address, bleSession, (_, prev) =>
                             {
-                                session.MaintainConnection = true;
-                                _connectionService.ConnectedBleSessions.AddOrUpdate(address, session, (_, prev) =>
+                                if (!ReferenceEquals(prev, bleSession))
                                 {
                                     try { prev.MaintainConnection = false; prev.Dispose(); } catch { }
-                                    return session;
-                                });
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectBleDeviceAsync: GattSession MaintainConnection set for '{bleName}'");
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ConnectBleDeviceAsync: GattSession initialization note: {ex.Message}");
+                                }
+                                return bleSession;
+                            });
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectBleDeviceAsync: GattSession MaintainConnection set for '{bleName}'");
                         }
 
                         success = true;
@@ -136,7 +156,31 @@ namespace bluetooth_turnon.Services
                 }
                 if (!success)
                 {
-                    try { bleDevice?.Dispose(); } catch { }
+                    if (bleSession != null)
+                    {
+                        if (_connectionService.ConnectedBleSessions.TryGetValue(address, out var trackedSession) &&
+                            ReferenceEquals(trackedSession, bleSession))
+                        {
+                            _connectionService.ReleaseConnectedBleHandle(address);
+                        }
+                        else
+                        {
+                            try { bleSession.MaintainConnection = false; bleSession.Dispose(); } catch { }
+                        }
+                    }
+
+                    if (bleDevice != null)
+                    {
+                        if (_connectionService.ConnectedBleDevices.TryGetValue(address, out var trackedDevice) &&
+                            ReferenceEquals(trackedDevice, bleDevice))
+                        {
+                            _connectionService.ReleaseConnectedBleHandle(address);
+                        }
+                        else
+                        {
+                            try { bleDevice.Dispose(); } catch { }
+                        }
+                    }
                 }
             }
         }
