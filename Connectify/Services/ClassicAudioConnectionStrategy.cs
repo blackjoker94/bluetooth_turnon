@@ -29,7 +29,8 @@ namespace bluetooth_turnon.Services
         #region Core Audio Watchdog & Circuit Breaker Settings
         public static int CoreAudioWatchdogTimeoutMs = 5000;
         private static int _coreAudioConsecutiveTimeouts = 0;
-        private static volatile bool _coreAudioCircuitBreakerOpen = false;
+        private static readonly object _circuitBreakerLock = new object();
+        private static bool _coreAudioCircuitBreakerOpen = false;
         private static DateTime _circuitBreakerTripUtc = DateTime.MinValue;
         private const int CoreAudioMaxConsecutiveTimeouts = 3;
 
@@ -37,31 +38,40 @@ namespace bluetooth_turnon.Services
         {
             get
             {
-                if (_coreAudioCircuitBreakerOpen)
+                bool cooldownElapsed = false;
+                bool isOpen;
+                lock (_circuitBreakerLock)
                 {
-                    if (_circuitBreakerTripUtc != DateTime.MinValue &&
+                    if (_coreAudioCircuitBreakerOpen &&
+                        _circuitBreakerTripUtc != DateTime.MinValue &&
                         (DateTime.UtcNow - _circuitBreakerTripUtc).TotalSeconds >= 60)
                     {
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "  CoreAudio: Circuit breaker cooldown (60s) elapsed. Transitioning to half-open trial.");
                         _coreAudioCircuitBreakerOpen = false;
                         _circuitBreakerTripUtc = DateTime.MinValue;
-                        return false;
+                        cooldownElapsed = true;
                     }
-                    return true;
+                    isOpen = _coreAudioCircuitBreakerOpen;
                 }
-                return false;
+                if (cooldownElapsed)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "  CoreAudio: Circuit breaker cooldown (60s) elapsed. Transitioning to half-open trial.");
+                }
+                return isOpen;
             }
             set
             {
-                _coreAudioCircuitBreakerOpen = value;
-                if (value)
+                lock (_circuitBreakerLock)
                 {
-                    _circuitBreakerTripUtc = DateTime.UtcNow;
-                }
-                else
-                {
-                    _circuitBreakerTripUtc = DateTime.MinValue;
-                    Interlocked.Exchange(ref _coreAudioConsecutiveTimeouts, 0);
+                    _coreAudioCircuitBreakerOpen = value;
+                    if (value)
+                    {
+                        _circuitBreakerTripUtc = DateTime.UtcNow;
+                    }
+                    else
+                    {
+                        _circuitBreakerTripUtc = DateTime.MinValue;
+                        Interlocked.Exchange(ref _coreAudioConsecutiveTimeouts, 0);
+                    }
                 }
             }
         }
@@ -618,6 +628,8 @@ namespace bluetooth_turnon.Services
 
             int ksHr = -1;
             var doneEvent = new ManualResetEventSlim(false);
+            var eventLock = new object();
+            bool eventDisposed = false;
 
             var workerThread = new Thread(() =>
             {
@@ -647,11 +659,13 @@ namespace bluetooth_turnon.Services
                         }
                     }
                     catch { }
-                    try
+                    lock (eventLock)
                     {
-                        doneEvent.Set();
+                        if (!eventDisposed)
+                        {
+                            doneEvent.Set();
+                        }
                     }
-                    catch (ObjectDisposedException) { }
                 }
             })
             {
@@ -660,7 +674,22 @@ namespace bluetooth_turnon.Services
             };
 
             workerThread.Start();
-            bool timedOut = !doneEvent.Wait(CoreAudioWatchdogTimeoutMs);
+            bool timedOut;
+            try
+            {
+                timedOut = !doneEvent.Wait(CoreAudioWatchdogTimeoutMs);
+            }
+            finally
+            {
+                lock (eventLock)
+                {
+                    if (!eventDisposed)
+                    {
+                        eventDisposed = true;
+                        try { doneEvent.Dispose(); } catch { }
+                    }
+                }
+            }
 
             if (timedOut)
             {
@@ -668,27 +697,18 @@ namespace bluetooth_turnon.Services
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  CoreAudio: KsProperty({(connect ? "RECONNECT" : "DISCONNECT")}) on adapter '{adapterDeviceId}' TIMED OUT after {CoreAudioWatchdogTimeoutMs}ms. Abandoning thread (consecutive={timeouts}).");
                 if (timeouts >= CoreAudioMaxConsecutiveTimeouts)
                 {
-                    _coreAudioCircuitBreakerOpen = true;
-                    _circuitBreakerTripUtc = DateTime.UtcNow;
+                    lock (_circuitBreakerLock)
+                    {
+                        _coreAudioCircuitBreakerOpen = true;
+                        _circuitBreakerTripUtc = DateTime.UtcNow;
+                    }
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  CoreAudio: Circuit breaker TRIPPED OPEN after {timeouts} consecutive timeouts.");
                 }
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        if (workerThread.Join(30000))
-                        {
-                            doneEvent.Dispose();
-                        }
-                    }
-                    catch { }
-                });
                 return false;
             }
             else
             {
                 Interlocked.Exchange(ref _coreAudioConsecutiveTimeouts, 0);
-                try { doneEvent.Dispose(); } catch { }
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: KsProperty({(connect ? "RECONNECT" : "DISCONNECT")}) on adapter '{adapterDeviceId}' returned hr=0x{ksHr:X8}");
                 return ksHr >= 0;
             }

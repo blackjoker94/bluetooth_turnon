@@ -110,18 +110,21 @@ namespace bluetooth_turnon
         }
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    [StructLayout(LayoutKind.Sequential)]
     internal struct PROPVARIANT
     {
-        [FieldOffset(0)] public ushort vt;
-        [FieldOffset(2)] public ushort wReserved1;
-        [FieldOffset(4)] public ushort wReserved2;
-        [FieldOffset(6)] public ushort wReserved3;
-        [FieldOffset(8)] public IntPtr pwszVal;
-        [FieldOffset(8)] public uint uintVal;
-        [FieldOffset(8)] public byte byteVal;
-        [FieldOffset(8)] public long longVal;
-        [FieldOffset(16)] private long _padding64;
+        public ushort vt;
+        public ushort wReserved1;
+        public ushort wReserved2;
+        public ushort wReserved3;
+        public IntPtr pwszVal;
+        private IntPtr _unionPadding;
+
+        public uint uintVal => unchecked((uint)pwszVal.ToInt64());
+        public byte byteVal => unchecked((byte)pwszVal.ToInt64());
+        public long longVal => IntPtr.Size == 8
+            ? pwszVal.ToInt64()
+            : unchecked(((long)(uint)_unionPadding.ToInt64() << 32) | (uint)pwszVal.ToInt64());
     }
 
     [ComImport]

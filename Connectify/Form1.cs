@@ -357,7 +357,8 @@ namespace bluetooth_turnon
             this.FormClosing += main_FormClosing;
             this.Disposed += (s, e) =>
             {
-                try { _cts?.Cancel(); _cts?.Dispose(); } catch { }
+                DisposeManagedResources();
+                try { _cts?.Dispose(); } catch { }
             };
         }
 
@@ -447,7 +448,7 @@ namespace bluetooth_turnon
             base.WndProc(ref m);
             if (m.Msg == WM_DEVICECHANGE && !_cts.IsCancellationRequested && !IsDisposed && IsHandleCreated)
             {
-                int wParam = m.WParam.ToInt32();
+                long wParam = m.WParam.ToInt64();
                 if (wParam == DBT_DEVNODES_CHANGED || wParam == DBT_DEVICEARRIVAL || wParam == DBT_DEVICEREMOVECOMPLETE)
                 {
                     if (_isLoaded && !_isTogglingAdapter && (_devicePresenter != null ? !_devicePresenter.IsRadioBounceInProgress : (_bluetoothManager != null && !_bluetoothManager.IsRadioBounceInProgress)))
@@ -1580,6 +1581,69 @@ namespace bluetooth_turnon
 
         // ── Disposal ─────────────────────────────────────────────────────────
 
+        private bool _resourcesDisposed;
+
+        private void DisposeManagedResources()
+        {
+            if (_resourcesDisposed) return;
+            _resourcesDisposed = true;
+
+            try { _cts?.Cancel(); } catch { }
+            ClearCardFeedbackHolds();
+            try { _devicePresenter?.CancelAllOperations(); } catch { }
+            try { _devicePresenter?.Dispose(); } catch { }
+
+            if (_cardViews != null)
+            {
+                foreach (var view in _cardViews.Values)
+                {
+                    try { view.Card.Dispose(); } catch { }
+                }
+                _cardViews.Clear();
+            }
+
+            if (_refreshTimer != null)
+            {
+                try { _refreshTimer.Stop(); } catch { }
+                try { _refreshTimer.Dispose(); } catch { }
+                _refreshTimer = null;
+            }
+
+            if (_deviceChangeDebounceTimer != null)
+            {
+                try { _deviceChangeDebounceTimer.Stop(); } catch { }
+                try { _deviceChangeDebounceTimer.Dispose(); } catch { }
+                _deviceChangeDebounceTimer = null;
+            }
+
+            if (_bluetoothManager != null)
+            {
+                _bluetoothManager.AdapterStateChanged -= BluetoothManager_AdapterStateChanged;
+                _bluetoothManager.DeviceConnectionChanged -= OnDeviceConnectionChanged;
+                _bluetoothManager.OperationProgressChanged -= BluetoothManager_OperationProgressChanged;
+                try { _bluetoothManager.Dispose(); } catch { }
+            }
+
+            if (_trayIcon != null)
+            {
+                try { _trayIcon.Visible = false; } catch { }
+                try { _trayIcon.Dispose(); } catch { }
+                _trayIcon = null;
+            }
+
+            if (_trayMenu != null)
+            {
+                try { _trayMenu.Dispose(); } catch { }
+                _trayMenu = null;
+            }
+
+            foreach (var cached in _iconCache.Values)
+            {
+                try { cached?.Dispose(); } catch { }
+            }
+            _iconCache.Clear();
+        }
+
         /// <summary>
         /// Disposes the BluetoothManager (stops BLE watchers, releases adapter handles)
         /// when the form is closing. Rule B-4: Disposal.
@@ -1593,59 +1657,7 @@ namespace bluetooth_turnon
                 return;
             }
 
-            _cts.Cancel();
-            ClearCardFeedbackHolds();
-            _devicePresenter?.CancelAllOperations();
-            _devicePresenter?.Dispose();
-
-            if (_cardViews != null)
-            {
-                foreach (var view in _cardViews.Values)
-                {
-                    try { view.Card.Dispose(); } catch { }
-                }
-                _cardViews.Clear();
-            }
-            
-            if (_refreshTimer != null)
-            {
-                _refreshTimer.Stop();
-                _refreshTimer.Dispose();
-            }
-
-            if (_deviceChangeDebounceTimer != null)
-            {
-                _deviceChangeDebounceTimer.Stop();
-                _deviceChangeDebounceTimer.Dispose();
-                _deviceChangeDebounceTimer = null;
-            }
-
-            if (_bluetoothManager != null)
-            {
-                _bluetoothManager.AdapterStateChanged    -= BluetoothManager_AdapterStateChanged;
-                _bluetoothManager.DeviceConnectionChanged -= OnDeviceConnectionChanged;
-                _bluetoothManager.OperationProgressChanged -= BluetoothManager_OperationProgressChanged;
-                _bluetoothManager.Dispose(); // Dispose also calls StopDeviceWatcher
-            }
-
-            if (_trayIcon != null)
-            {
-                _trayIcon.Visible = false;
-                _trayIcon.Dispose();
-                _trayIcon = null;
-            }
-
-            if (_trayMenu != null)
-            {
-                _trayMenu.Dispose();
-                _trayMenu = null;
-            }
-
-            foreach (var cached in _iconCache.Values)
-            {
-                try { cached?.Dispose(); } catch { }
-            }
-            _iconCache.Clear();
+            DisposeManagedResources();
         }
     }
 }
