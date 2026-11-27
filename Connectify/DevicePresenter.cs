@@ -244,10 +244,13 @@ namespace bluetooth_turnon
 
                 // Bound the fresh-state check (about 1s) so a slow BLE lookup can't hide feedback or stall
                 bool? freshConnected = null;
+                CancellationTokenSource timeoutCts = null;
+                CancellationTokenSource freshCheckCts = null;
+                bool ownershipTransferredToCheckTask = false;
                 try
                 {
-                    using (var timeoutCts = new CancellationTokenSource())
-                    using (var freshCheckCts = CancellationTokenSource.CreateLinkedTokenSource(linkedToken, timeoutCts.Token))
+                    timeoutCts = new CancellationTokenSource();
+                    freshCheckCts = CancellationTokenSource.CreateLinkedTokenSource(linkedToken, timeoutCts.Token);
                     using (var delayCts = new CancellationTokenSource())
                     {
                         Task<bool?> checkTask;
@@ -275,9 +278,22 @@ namespace bluetooth_turnon
                             }
                             else
                             {
-                                // 1-second timeout reached! Cancel ongoing check task
+                                // 1-second timeout reached! Defer CTS disposal until checkTask completes
+                                // so background lookups holding freshCheckCts.Token never hit ObjectDisposedException.
+                                var capturedTimeoutCts = timeoutCts;
+                                var capturedFreshCheckCts = freshCheckCts;
+                                ownershipTransferredToCheckTask = true;
+                                _ = checkTask.ContinueWith(
+                                    t =>
+                                    {
+                                        var _ = t.Exception;
+                                        try { capturedFreshCheckCts?.Dispose(); } catch { }
+                                        try { capturedTimeoutCts?.Dispose(); } catch { }
+                                    },
+                                    CancellationToken.None,
+                                    TaskContinuationOptions.ExecuteSynchronously,
+                                    TaskScheduler.Default);
                                 try { timeoutCts.Cancel(); } catch { }
-                                _ = checkTask.ContinueWith(t => { var _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                                 BluetoothManager.Log($"[DevicePresenter] Fresh state check timed out (1s) for '{device.Name}' ({addr:X12}). Proceeding with intended action.");
                                 freshConnected = null;
                             }
@@ -297,6 +313,14 @@ namespace bluetooth_turnon
                 {
                     BluetoothManager.Log($"[DevicePresenter] Fresh state check exception for '{device.Name}' ({addr:X12}): {ex.Message}. Proceeding with intended action.");
                     freshConnected = null;
+                }
+                finally
+                {
+                    if (!ownershipTransferredToCheckTask)
+                    {
+                        try { freshCheckCts?.Dispose(); } catch { }
+                        try { timeoutCts?.Dispose(); } catch { }
+                    }
                 }
 
                 // If the fresh state already equals the intended end state (userIntentConnect),
