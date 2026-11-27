@@ -21,27 +21,87 @@ namespace bluetooth_turnon
     {
         private readonly object _lock = new object();
 
-        public ulong Address { get; set; }
-        public string DeviceName { get; set; }
-        public int? BatteryPercent { get; set; }
-        public int? LastGoodBattery { get; set; }
-        public DateTime? LastGoodUtc { get; set; }
-        public BatteryQueryOutcome Outcome { get; set; }
-        public DateTime LastCheckedUtc { get; set; }
-        public int FailureCount { get; set; }
-        public DateTime NextAllowedRetryUtc { get; set; }
-        public bool IsClassicOnly { get; set; }
+        private ulong _address;
+        private string _deviceName;
+        private int? _batteryPercent;
+        private int? _lastGoodBattery;
+        private DateTime? _lastGoodUtc;
+        private BatteryQueryOutcome _outcome;
+        private DateTime _lastCheckedUtc;
+        private int _failureCount;
+        private DateTime _nextAllowedRetryUtc;
+        private bool _isClassicOnly;
+
+        public ulong Address
+        {
+            get { lock (_lock) { return _address; } }
+            set { lock (_lock) { _address = value; } }
+        }
+
+        public string DeviceName
+        {
+            get { lock (_lock) { return _deviceName; } }
+            set { lock (_lock) { _deviceName = value; } }
+        }
+
+        public int? BatteryPercent
+        {
+            get { lock (_lock) { return _batteryPercent; } }
+            set { lock (_lock) { _batteryPercent = value; } }
+        }
+
+        public int? LastGoodBattery
+        {
+            get { lock (_lock) { return _lastGoodBattery; } }
+            set { lock (_lock) { _lastGoodBattery = value; } }
+        }
+
+        public DateTime? LastGoodUtc
+        {
+            get { lock (_lock) { return _lastGoodUtc; } }
+            set { lock (_lock) { _lastGoodUtc = value; } }
+        }
+
+        public BatteryQueryOutcome Outcome
+        {
+            get { lock (_lock) { return _outcome; } }
+            set { lock (_lock) { _outcome = value; } }
+        }
+
+        public DateTime LastCheckedUtc
+        {
+            get { lock (_lock) { return _lastCheckedUtc; } }
+            set { lock (_lock) { _lastCheckedUtc = value; } }
+        }
+
+        public int FailureCount
+        {
+            get { lock (_lock) { return _failureCount; } }
+            set { lock (_lock) { _failureCount = value; } }
+        }
+
+        public DateTime NextAllowedRetryUtc
+        {
+            get { lock (_lock) { return _nextAllowedRetryUtc; } }
+            set { lock (_lock) { _nextAllowedRetryUtc = value; } }
+        }
+
+        public bool IsClassicOnly
+        {
+            get { lock (_lock) { return _isClassicOnly; } }
+            set { lock (_lock) { _isClassicOnly = value; } }
+        }
 
         public int? GetEffectiveBattery()
         {
             lock (_lock)
             {
-                if (Outcome == BatteryQueryOutcome.Unsupported) return null;
-                if (BatteryPercent.HasValue) return BatteryPercent;
-                if (LastGoodBattery.HasValue && LastGoodUtc.HasValue &&
-                    (DateTime.UtcNow - LastGoodUtc.Value) < BatteryPolicy.BatteryLastGoodRetentionDuration)
+                if (_outcome == BatteryQueryOutcome.Unsupported) return null;
+                if (_batteryPercent.HasValue) return _batteryPercent;
+                if (_lastGoodBattery.HasValue && _lastGoodUtc.HasValue &&
+                    (DateTime.UtcNow - _lastGoodUtc.Value) < BatteryPolicy.BatteryLastGoodRetentionDuration)
                 {
-                    return LastGoodBattery;
+                    return _lastGoodBattery;
                 }
                 return null;
             }
@@ -51,23 +111,72 @@ namespace bluetooth_turnon
         {
             lock (_lock)
             {
-                if (Outcome == BatteryQueryOutcome.Success)
+                if (_outcome == BatteryQueryOutcome.Success)
                 {
-                    return DateTime.UtcNow >= NextAllowedRetryUtc;
+                    return DateTime.UtcNow >= _nextAllowedRetryUtc;
                 }
-                if (Outcome == BatteryQueryOutcome.Unsupported)
+                if (_outcome == BatteryQueryOutcome.Unsupported)
                 {
-                    return DateTime.UtcNow >= NextAllowedRetryUtc;
+                    return DateTime.UtcNow >= _nextAllowedRetryUtc;
                 }
-                if (Outcome == BatteryQueryOutcome.TransientFailure)
+                if (_outcome == BatteryQueryOutcome.TransientFailure)
                 {
-                    if (FailureCount >= BatteryPolicy.MaxBatteryRetries)
+                    if (_failureCount >= BatteryPolicy.MaxBatteryRetries)
                     {
                         return false;
                     }
-                    return DateTime.UtcNow >= NextAllowedRetryUtc;
+                    return DateTime.UtcNow >= _nextAllowedRetryUtc;
+                }
+                if (_outcome == BatteryQueryOutcome.Unknown)
+                {
+                    return DateTime.UtcNow >= _nextAllowedRetryUtc;
                 }
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Checks atomically whether a deferred battery query may be scheduled or should be suppressed.
+        /// </summary>
+        public bool TryCanScheduleQuery(out string skipReason)
+        {
+            lock (_lock)
+            {
+                if (_outcome == BatteryQueryOutcome.Unsupported && DateTime.UtcNow < _nextAllowedRetryUtc)
+                {
+                    skipReason = "confirmed Unsupported. Leaving alone.";
+                    return false;
+                }
+                if (_outcome == BatteryQueryOutcome.TransientFailure && _failureCount >= BatteryPolicy.MaxBatteryRetries)
+                {
+                    skipReason = $"exceeded max retries ({_failureCount}/{BatteryPolicy.MaxBatteryRetries}). Suppressing repeated queries until reconnect.";
+                    return false;
+                }
+                if (_outcome == BatteryQueryOutcome.TransientFailure && DateTime.UtcNow < _nextAllowedRetryUtc)
+                {
+                    skipReason = $"in transient backoff until {_nextAllowedRetryUtc:HH:mm:ss} UTC (failure #{_failureCount}). Skipping.";
+                    return false;
+                }
+                skipReason = null;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Resets connection-scoped battery state on disconnect or adapter power-off while preserving
+        /// LastGoodBattery / LastGoodUtc (for short-term retention) and Unsupported classification.
+        /// </summary>
+        public void ResetOnDisconnect()
+        {
+            lock (_lock)
+            {
+                _failureCount = 0;
+                if (_outcome != BatteryQueryOutcome.Unsupported)
+                {
+                    _batteryPercent = null;
+                    _outcome = BatteryQueryOutcome.Unknown;
+                    _nextAllowedRetryUtc = DateTime.MinValue;
+                }
             }
         }
 
@@ -75,14 +184,14 @@ namespace bluetooth_turnon
         {
             lock (_lock)
             {
-                DeviceName = deviceName;
-                BatteryPercent = level;
-                LastGoodBattery = level;
-                LastGoodUtc = DateTime.UtcNow;
-                Outcome = BatteryQueryOutcome.Success;
-                LastCheckedUtc = DateTime.UtcNow;
-                FailureCount = 0;
-                NextAllowedRetryUtc = DateTime.UtcNow.AddMinutes(5);
+                _deviceName = deviceName;
+                _batteryPercent = level;
+                _lastGoodBattery = level;
+                _lastGoodUtc = DateTime.UtcNow;
+                _outcome = BatteryQueryOutcome.Success;
+                _lastCheckedUtc = DateTime.UtcNow;
+                _failureCount = 0;
+                _nextAllowedRetryUtc = DateTime.UtcNow.AddMinutes(5);
             }
         }
 
@@ -90,12 +199,12 @@ namespace bluetooth_turnon
         {
             lock (_lock)
             {
-                DeviceName = deviceName;
-                BatteryPercent = null;
-                Outcome = BatteryQueryOutcome.Unsupported;
-                LastCheckedUtc = DateTime.UtcNow;
-                IsClassicOnly = isClassicOnly;
-                NextAllowedRetryUtc = DateTime.UtcNow.Add(BatteryPolicy.BatteryUnsupportedCacheDuration);
+                _deviceName = deviceName;
+                _batteryPercent = null;
+                _outcome = BatteryQueryOutcome.Unsupported;
+                _lastCheckedUtc = DateTime.UtcNow;
+                _isClassicOnly = isClassicOnly;
+                _nextAllowedRetryUtc = DateTime.UtcNow.Add(BatteryPolicy.BatteryUnsupportedCacheDuration);
             }
         }
 
@@ -103,20 +212,20 @@ namespace bluetooth_turnon
         {
             lock (_lock)
             {
-                DeviceName = deviceName;
-                Outcome = BatteryQueryOutcome.TransientFailure;
-                LastCheckedUtc = DateTime.UtcNow;
-                FailureCount++;
-                NextAllowedRetryUtc = DateTime.UtcNow.Add(BatteryPolicy.GetTransientBackoff(FailureCount));
+                _deviceName = deviceName;
+                _outcome = BatteryQueryOutcome.TransientFailure;
+                _lastCheckedUtc = DateTime.UtcNow;
+                _failureCount++;
+                _nextAllowedRetryUtc = DateTime.UtcNow.Add(BatteryPolicy.GetTransientBackoff(_failureCount));
 
-                if (LastGoodBattery.HasValue && LastGoodUtc.HasValue &&
-                    (DateTime.UtcNow - LastGoodUtc.Value) < BatteryPolicy.BatteryLastGoodRetentionDuration)
+                if (_lastGoodBattery.HasValue && _lastGoodUtc.HasValue &&
+                    (DateTime.UtcNow - _lastGoodUtc.Value) < BatteryPolicy.BatteryLastGoodRetentionDuration)
                 {
-                    BatteryPercent = LastGoodBattery;
+                    _batteryPercent = _lastGoodBattery;
                 }
                 else
                 {
-                    BatteryPercent = null;
+                    _batteryPercent = null;
                 }
             }
         }
