@@ -15,8 +15,9 @@ that override defaults or encode decisions specific to this project.
 Connectify (`bluetooth_turnon`) is a Windows Forms desktop app (.NET Framework 4.7.2)
 that monitors and manages Bluetooth adapter state and connected devices, using a
 Bunifu dark-themed UI. Bluetooth access goes through `InTheHand.Net.Bluetooth`
-(32feet.NET) for Classic, `InTheHand.BluetoothLE` for BLE, and Windows Runtime
-APIs (`Windows.Devices.Bluetooth`) where needed for adapter state and battery info.
+(32feet.NET) for Classic and Windows Runtime APIs (`Windows.Devices.Bluetooth`,
+`Windows.Devices.Radios`, `Windows.Devices.Enumeration`) for BLE, GATT battery
+info, device watchers, and adapter state.
 
 ---
 

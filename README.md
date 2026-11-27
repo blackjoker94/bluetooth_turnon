@@ -35,8 +35,7 @@
 - **Windows Forms** (WinForms)
 - **Bunifu UI Framework** (For modern, sleek UI components)
 - **InTheHand.Net.Bluetooth (32feet.NET)** (For Bluetooth Classic operations)
-- **InTheHand.BluetoothLE** (For Bluetooth Low Energy operations)
-- **Windows Runtime APIs (`Windows.Devices.Bluetooth`)** (For deep Windows OS integration like battery checks and adapter state)
+- **Windows Runtime APIs (`Windows.Devices.Bluetooth`)** (For Bluetooth Low Energy operations, GATT battery checks, device watchers, and adapter state)
 
 ---
 
