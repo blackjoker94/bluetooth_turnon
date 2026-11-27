@@ -681,6 +681,8 @@ namespace bluetooth_turnon
                 else if (isEnabled == false)
                 {
                     unchecked { ++_refreshGeneration; }
+                    _refreshPending = false;
+                    _forceRefreshPending = false;
                     SetUiState(AdapterUiState.Disabled);
                     if (!_isTogglingAdapter)
                     {
@@ -695,6 +697,8 @@ namespace bluetooth_turnon
                 else
                 {
                     unchecked { ++_refreshGeneration; }
+                    _refreshPending = false;
+                    _forceRefreshPending = false;
                     SetUiState(AdapterUiState.NoAdapter);
                     on_off.Enabled = false;
                     on_off.Checked = false;
@@ -722,9 +726,15 @@ namespace bluetooth_turnon
                 }
                 if (e.Address != 0)
                 {
-                    _devicePresenter.UpdateInFlightStatus(e.Address, e.StatusMessage, Color.FromArgb(255, 190, 50));
+                    if (_devicePresenter.TryUpdateInFlightStatus(e.Address, e.StatusMessage, Color.FromArgb(255, 190, 50)))
+                    {
+                        UpdateOperationFeedback(e.Address, e.StatusMessage, Color.FromArgb(255, 190, 50), null);
+                    }
                 }
-                UpdateOperationFeedback(e.Address, e.StatusMessage, Color.FromArgb(255, 190, 50), null);
+                else
+                {
+                    UpdateOperationFeedback(e.Address, e.StatusMessage, Color.FromArgb(255, 190, 50), null);
+                }
             });
         }
 
@@ -741,6 +751,8 @@ namespace bluetooth_turnon
             if (!targetState)
             {
                 unchecked { ++_refreshGeneration; }
+                _refreshPending = false;
+                _forceRefreshPending = false;
             }
 
             // Guard against rapid duplicate clicks and premature re-enabling by background state events
@@ -897,8 +909,9 @@ namespace bluetooth_turnon
                         var devices = await _bluetoothManager.GetPairedDevicesAsync(_cts.Token);
                         if (currentGen != _refreshGeneration)
                         {
-                            // Stale pass superseded by newer refresh or adapter state change (Fix Issue #21)
-                            return;
+                            // Stale pass superseded by newer refresh or adapter state change (Fix Issue #21);
+                            // continue to loop condition so any queued _refreshPending pass still runs.
+                            continue;
                         }
 
                         if (!this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
@@ -916,7 +929,7 @@ namespace bluetooth_turnon
                     }
                     catch (Exception ex)
                     {
-                        if (currentGen != _refreshGeneration) return;
+                        if (currentGen != _refreshGeneration) continue;
                         BluetoothManager.Log($"RefreshDevicesAsync exception: {ex.Message}");
                         // Fix Issue #22: Preserve existing cards rather than wiping the list on a transient query error
                     }
