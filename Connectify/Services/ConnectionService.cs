@@ -19,6 +19,7 @@ namespace bluetooth_turnon.Services
 
         private readonly object _deviceOpCtsLock = new object();
         private CancellationTokenSource _deviceOpCts = new CancellationTokenSource();
+        private volatile bool _disposed;
 
         private readonly IRadioService _radioService;
         private readonly IBatteryService _batteryService;
@@ -80,9 +81,41 @@ namespace bluetooth_turnon.Services
             }
             lock (_deviceOpCtsLock)
             {
-                try { _deviceOpCts.Cancel(); } catch { }
+                if (_disposed) return;
+                var oldCts = _deviceOpCts;
                 _deviceOpCts = new CancellationTokenSource();
+                try { oldCts?.Cancel(); } catch { }
+                try { oldCts?.Dispose(); } catch { }
             }
+        }
+
+        private static BluetoothDeviceInfo FindPairedClassicDevice(ulong address)
+        {
+            using (var client = new BluetoothClient())
+            {
+                return client.PairedDevices?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
+            }
+        }
+
+        private async Task<DeviceOperationResult> TryBleFallbackIfDualModeAsync(
+            ulong address,
+            string targetDeviceName,
+            DeviceOperationResult classicResult,
+            bool isBlePaired,
+            bool canFallbackToBle,
+            CancellationToken token)
+        {
+            if ((classicResult.Status == DeviceOperationStatus.Failed || classicResult.Status == DeviceOperationStatus.TimedOut)
+                && canFallbackToBle
+                && isBlePaired
+                && !token.IsCancellationRequested
+                && !_radioService.UserRequestedAdapterOff)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Classic connect chain did not establish connection for dual-mode device '{targetDeviceName}'. Attempting BLE fallback...");
+                var bleRes = await _bleStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
+                if (bleRes.IsSuccess) return bleRes;
+            }
+            return classicResult;
         }
 
         public void ReleaseConnectedBleHandle(ulong address)
@@ -133,6 +166,11 @@ namespace bluetooth_turnon.Services
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"ConnectDeviceAsync called for {address:X12}");
 
+            if (_disposed)
+            {
+                return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+            }
+
             if (_radioService.BluetoothRadio == null || _radioService.BluetoothRadio.State != RadioState.On)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ConnectDeviceAsync: Bluetooth adapter is OFF or absent. Aborting connection for {address:X12}.");
@@ -142,6 +180,10 @@ namespace bluetooth_turnon.Services
             CancellationTokenSource linkedCts;
             lock (_deviceOpCtsLock)
             {
+                if (_disposed || _deviceOpCts == null)
+                {
+                    return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+                }
                 linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _deviceOpCts.Token);
             }
 
@@ -158,6 +200,10 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"ConnectDeviceAsync: Cancelled while waiting for lock ({address:X12})");
                     return DeviceOperationResult.Cancelled("Cancelled while waiting for lock");
                 }
+                catch (ObjectDisposedException)
+                {
+                    return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+                }
 
                 try
                 {
@@ -165,146 +211,119 @@ namespace bluetooth_turnon.Services
                     {
                         try
                         {
-                            string targetDeviceName;
-                            bool isBlePaired = false;
-                            using (var client = new BluetoothClient())
+                            var device = FindPairedClassicDevice(address);
+                            if (device == null)
                             {
-                                var paired = client.PairedDevices;
-                                var device = paired?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
-                                if (device == null)
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectDeviceAsync: device {address:X12} not found in Classic PairedDevices. Routing to BLE...");
+                                return await _bleStrategy.ConnectAsync(address, null, token).ConfigureAwait(false);
+                            }
+
+                            string targetDeviceName = device.DeviceName;
+                            device.Refresh();
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  device.Refresh() called for '{targetDeviceName}', initial Connected={device.Connected}");
+                            if (device.Connected)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' is already connected.");
+                                return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected");
+                            }
+
+                            bool isBlePaired = false;
+                            BluetoothDeviceType bleType = BluetoothDeviceType.Unknown;
+                            BluetoothLEDevice tempBle = null;
+                            try
+                            {
+                                using (var bleLookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200)))
+                                using (var bleLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, bleLookupCts.Token))
                                 {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ConnectDeviceAsync: device {address:X12} not found in Classic PairedDevices. Routing to BLE...");
-                                    return await _bleStrategy.ConnectAsync(address, null, token).ConfigureAwait(false);
+                                    tempBle = await BluetoothLEDevice.FromBluetoothAddressAsync(address)
+                                        .AsTask(bleLinkedCts.Token).ConfigureAwait(false);
                                 }
 
-                                targetDeviceName = device.DeviceName;
-                                device.Refresh();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  device.Refresh() called for '{targetDeviceName}', initial Connected={device.Connected}");
-                                if (device.Connected)
+                                if (tempBle != null)
                                 {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' is already connected.");
-                                    return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected");
-                                }
-
-                                bool bleConnected = false;
-                                if (_connectedBleDevices.TryGetValue(address, out var existingBleHandle))
-                                {
-                                    bleConnected = (existingBleHandle.ConnectionStatus == BluetoothConnectionStatus.Connected);
-                                }
-
-                                isBlePaired = false;
-                                BluetoothDeviceType bleType = BluetoothDeviceType.Unknown;
-                                BluetoothLEDevice tempBle = null;
-                                try
-                                {
-                                    using (var bleLookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200)))
-                                    using (var bleLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, bleLookupCts.Token))
+                                    isBlePaired = (tempBle.DeviceInformation?.Pairing?.IsPaired == true);
+                                    bleType = DeviceClassifier.ClassifyByAppearance(tempBle.Appearance.Category, tempBle.Appearance.SubCategory);
+                                    if (bleType == BluetoothDeviceType.Unknown)
                                     {
-                                        tempBle = await BluetoothLEDevice.FromBluetoothAddressAsync(address)
-                                            .AsTask(bleLinkedCts.Token).ConfigureAwait(false);
-                                    }
-
-                                    if (tempBle != null)
-                                    {
-                                        if (tempBle.ConnectionStatus == BluetoothConnectionStatus.Connected)
-                                            bleConnected = true;
-                                        isBlePaired = (tempBle.DeviceInformation?.Pairing?.IsPaired == true);
-                                        bleType = DeviceClassifier.ClassifyByAppearance(tempBle.Appearance.Category, tempBle.Appearance.SubCategory);
-                                        if (bleType == BluetoothDeviceType.Unknown)
-                                        {
-                                            bleType = DeviceClassifier.ClassifyByName(tempBle.Name);
-                                        }
+                                        bleType = DeviceClassifier.ClassifyByName(tempBle.Name);
                                     }
                                 }
-                                catch { }
-                                finally
+                            }
+                            catch { }
+                            finally
+                            {
+                                if (tempBle != null && (!_connectedBleDevices.TryGetValue(address, out var tracked) || !ReferenceEquals(tracked, tempBle)))
                                 {
-                                    if (tempBle != null && (!_connectedBleDevices.TryGetValue(address, out var tracked) || !ReferenceEquals(tracked, tempBle)))
-                                    {
-                                        try { tempBle.Dispose(); } catch { }
-                                    }
+                                    try { tempBle.Dispose(); } catch { }
                                 }
+                            }
 
-                                int codMajor = 0;
-                                int codMinor = 0;
-                                bool codReadSuccess = false;
-                                try
+                            int codMajor = 0;
+                            int codMinor = 0;
+                            bool codReadSuccess = false;
+                            try
+                            {
+                                int cod = (int)device.ClassOfDevice.Value;
+                                codMajor = (cod >> 8) & 0x1F;
+                                codMinor = (cod >> 2) & 0x3F;
+                                codReadSuccess = true;
+                            }
+                            catch { }
+
+                            var classicType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
+                            if (classicType == BluetoothDeviceType.Unknown)
+                            {
+                                classicType = DeviceClassifier.ClassifyByName(targetDeviceName);
+                            }
+
+                            bool isClassicPeripheral = DeviceClassifier.IsPeripheralType(classicType);
+                            bool isBlePeripheral = DeviceClassifier.IsPeripheralType(bleType);
+                            bool isPeripheral = isClassicPeripheral || isBlePeripheral;
+
+                            IReadOnlyCollection<Guid> installedServices = null;
+                            bool installedReadSuccess = false;
+                            int installedCount = 0;
+                            string installedProfilesStr = "none";
+                            try
+                            {
+                                var installed = device.InstalledServices;
+                                installedReadSuccess = true;
+                                if (installed != null)
                                 {
-                                    int cod = (int)device.ClassOfDevice.Value;
-                                    codMajor = (cod >> 8) & 0x1F;
-                                    codMinor = (cod >> 2) & 0x3F;
-                                    codReadSuccess = true;
+                                    installedServices = installed.ToArray();
+                                    installedCount = installed.Count;
+                                    installedProfilesStr = installedCount > 0
+                                        ? string.Join(", ", installedServices.Select(BluetoothManager.GetProfileName))
+                                        : "empty";
                                 }
-                                catch { }
+                            }
+                            catch (Exception ex)
+                            {
+                                installedReadSuccess = false;
+                                installedProfilesStr = $"Read error: {ex.Message}";
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Reading InstalledServices for '{targetDeviceName}' note: {ex.Message}");
+                            }
 
-                                var classicType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
-                                if (classicType == BluetoothDeviceType.Unknown)
-                                {
-                                    classicType = DeviceClassifier.ClassifyByName(device.DeviceName);
-                                }
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  [InstalledServices] Device '{targetDeviceName}' ({address:X12}, Connected={device.Connected}): count={installedCount}, profiles=[{installedProfilesStr}]");
 
-                                bool isClassicPeripheral = classicType == BluetoothDeviceType.Mouse ||
-                                                           classicType == BluetoothDeviceType.Keyboard ||
-                                                           classicType == BluetoothDeviceType.Controller;
-                                bool isBlePeripheral = bleType == BluetoothDeviceType.Mouse ||
-                                                       bleType == BluetoothDeviceType.Keyboard ||
-                                                       bleType == BluetoothDeviceType.Controller;
-                                bool isPeripheral = isClassicPeripheral || isBlePeripheral;
+                            var capability = ConnectRoutingPolicy.ClassifyTransportCapability(isBlePaired, installedReadSuccess, installedServices, codMajor, codReadSuccess);
+                            var route = ConnectRoutingPolicy.DetermineConnectionRoute(capability, codMajor, isPeripheral);
 
-                                IReadOnlyCollection<Guid> installedServices = null;
-                                bool installedReadSuccess = false;
-                                int installedCount = 0;
-                                string installedProfilesStr = "none";
-                                try
-                                {
-                                    var installed = device.InstalledServices;
-                                    installedReadSuccess = true;
-                                    if (installed != null)
-                                    {
-                                        installedServices = installed.ToArray();
-                                        installedCount = installed.Count;
-                                        installedProfilesStr = installedCount > 0
-                                            ? string.Join(", ", installedServices.Select(BluetoothManager.GetProfileName))
-                                            : "empty";
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    installedReadSuccess = false;
-                                    installedProfilesStr = $"Read error: {ex.Message}";
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Reading InstalledServices for '{targetDeviceName}' note: {ex.Message}");
-                                }
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  [Routing Decision] Device '{targetDeviceName}' ({address:X12}): Capability={capability}, Route={route}, isBlePaired={isBlePaired}, CoDMajor=0x{codMajor:X2}, isPeripheral={isPeripheral}");
 
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  [InstalledServices] Device '{targetDeviceName}' ({address:X12}, Connected={device.Connected}): count={installedCount}, profiles=[{installedProfilesStr}]");
-
-                                var capability = ConnectRoutingPolicy.ClassifyTransportCapability(isBlePaired, installedReadSuccess, installedServices, codMajor, codReadSuccess);
-                                var route = ConnectRoutingPolicy.DetermineConnectionRoute(capability, codMajor, isPeripheral);
-
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  [Routing Decision] Device '{targetDeviceName}' ({address:X12}): Capability={capability}, Route={route}, isBlePaired={isBlePaired}, CoDMajor=0x{codMajor:X2}, isPeripheral={isPeripheral}");
-
-                                if (route == ConnectionRoute.BleDirect)
-                                {
-                                    return await _bleStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
-                                }
-                                else if (route == ConnectionRoute.ClassicWithHid)
-                                {
-                                    return await _classicHidStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
-                                }
-                                else
-                                {
-                                    var audioRes = await _classicAudioStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
-                                    if ((audioRes.Status == DeviceOperationStatus.Failed || audioRes.Status == DeviceOperationStatus.TimedOut)
-                                        && codMajor != 0x04
-                                        && isBlePaired
-                                        && !token.IsCancellationRequested
-                                        && !_radioService.UserRequestedAdapterOff)
-                                    {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Classic connect chain did not establish connection for dual-mode device '{targetDeviceName}'. Attempting BLE fallback...");
-                                        var bleRes = await _bleStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
-                                        if (bleRes.IsSuccess) return bleRes;
-                                    }
-                                    return audioRes;
-                                }
+                            if (route == ConnectionRoute.BleDirect)
+                            {
+                                return await _bleStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
+                            }
+                            else if (route == ConnectionRoute.ClassicWithHid)
+                            {
+                                var hidRes = await _classicHidStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
+                                return await TryBleFallbackIfDualModeAsync(address, targetDeviceName, hidRes, isBlePaired, canFallbackToBle: true, token).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                var audioRes = await _classicAudioStrategy.ConnectAsync(address, targetDeviceName, token).ConfigureAwait(false);
+                                return await TryBleFallbackIfDualModeAsync(address, targetDeviceName, audioRes, isBlePaired, canFallbackToBle: codMajor != 0x04, token).ConfigureAwait(false);
                             }
                         }
                         catch (OperationCanceledException)
@@ -341,9 +360,18 @@ namespace bluetooth_turnon.Services
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"DisconnectDeviceAsync called for {address:X12}");
 
+            if (_disposed)
+            {
+                return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+            }
+
             CancellationTokenSource linkedCts;
             lock (_deviceOpCtsLock)
             {
+                if (_disposed || _deviceOpCts == null)
+                {
+                    return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+                }
                 linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _deviceOpCts.Token);
             }
 
@@ -360,6 +388,10 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"DisconnectDeviceAsync: Cancelled while waiting for lock ({address:X12})");
                     return DeviceOperationResult.Cancelled("Cancelled while waiting for lock");
                 }
+                catch (ObjectDisposedException)
+                {
+                    return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+                }
 
                 try
                 {
@@ -367,100 +399,95 @@ namespace bluetooth_turnon.Services
                     {
                         try
                         {
-                            string targetName = null;
-                            using (var client = new BluetoothClient())
+                            var device = FindPairedClassicDevice(address);
+                            if (device == null)
                             {
-                                var paired = client.PairedDevices;
-                                var device = paired?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
-                                if (device == null)
-                                {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  DisconnectDeviceAsync: device {address:X12} not found in Classic PairedDevices. Attempting BLE disconnect...");
-                                    return await _bleStrategy.DisconnectAsync(address, null, token).ConfigureAwait(false);
-                                }
-
-                                targetName = device.DeviceName;
-                                device.Refresh();
-                                if (!device.Connected)
-                                {
-                                    bool bleStillConnected = false;
-                                    if (_connectedBleDevices.TryGetValue(address, out var bleHandle))
-                                    {
-                                        bleStillConnected = (bleHandle.ConnectionStatus == BluetoothConnectionStatus.Connected);
-                                    }
-                                    if (!bleStillConnected)
-                                    {
-                                        BluetoothLEDevice checkDev = null;
-                                        try
-                                        {
-                                            using (var bleLookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200)))
-                                            using (var bleLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, bleLookupCts.Token))
-                                            {
-                                                checkDev = await BluetoothLEDevice.FromBluetoothAddressAsync(address)
-                                                    .AsTask(bleLinkedCts.Token).ConfigureAwait(false);
-                                            }
-
-                                            if (checkDev != null)
-                                                bleStillConnected = (checkDev.ConnectionStatus == BluetoothConnectionStatus.Connected);
-                                        }
-                                        catch { }
-                                        finally
-                                        {
-                                            if (checkDev != null && (!_connectedBleDevices.TryGetValue(address, out var tracked) || !ReferenceEquals(tracked, checkDev)))
-                                            {
-                                                try { checkDev.Dispose(); } catch { }
-                                            }
-                                        }
-                                    }
-
-                                    if (bleStillConnected)
-                                    {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' is connected over BLE — routing to BLE disconnect.");
-                                        return await _bleStrategy.DisconnectAsync(address, targetName, token).ConfigureAwait(false);
-                                    }
-
-                                    _batteryService?.HandleDeviceDisconnected(address);
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' is already disconnected (Classic and BLE).");
-                                    return DeviceOperationResult.AlreadyDisconnected($"'{targetName}' is already disconnected (Classic and BLE)");
-                                }
-
-                                bool isPeripheral = false;
-                                int codMajor = 0;
-                                int codMinor = 0;
-                                try
-                                {
-                                    int cod = (int)device.ClassOfDevice.Value;
-                                    codMajor = (cod >> 8) & 0x1F;
-                                    codMinor = (cod >> 2) & 0x3F;
-                                }
-                                catch { }
-
-                                var classifiedType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
-                                if (classifiedType != BluetoothDeviceType.Unknown)
-                                {
-                                    isPeripheral = DeviceClassifier.IsPeripheralType(classifiedType);
-                                }
-                                if (!isPeripheral)
-                                {
-                                    var nameType = DeviceClassifier.ClassifyByName(targetName);
-                                    if (nameType != BluetoothDeviceType.Unknown)
-                                    {
-                                        isPeripheral = DeviceClassifier.IsPeripheralType(nameType);
-                                    }
-                                }
-
-                                DeviceOperationResult disconnectedRes;
-                                if (isPeripheral)
-                                {
-                                    disconnectedRes = await _classicHidStrategy.DisconnectAsync(address, targetName, token).ConfigureAwait(false);
-                                }
-                                else
-                                {
-                                    disconnectedRes = await _classicAudioStrategy.DisconnectAsync(address, targetName, token).ConfigureAwait(false);
-                                }
-
-                                ReleaseConnectedBleHandle(address);
-                                return disconnectedRes;
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  DisconnectDeviceAsync: device {address:X12} not found in Classic PairedDevices. Attempting BLE disconnect...");
+                                return await _bleStrategy.DisconnectAsync(address, null, token).ConfigureAwait(false);
                             }
+
+                            string targetName = device.DeviceName;
+                            device.Refresh();
+                            if (!device.Connected)
+                            {
+                                bool bleStillConnected = false;
+                                if (_connectedBleDevices.TryGetValue(address, out var bleHandle))
+                                {
+                                    bleStillConnected = (bleHandle.ConnectionStatus == BluetoothConnectionStatus.Connected);
+                                }
+                                if (!bleStillConnected)
+                                {
+                                    BluetoothLEDevice checkDev = null;
+                                    try
+                                    {
+                                        using (var bleLookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200)))
+                                        using (var bleLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, bleLookupCts.Token))
+                                        {
+                                            checkDev = await BluetoothLEDevice.FromBluetoothAddressAsync(address)
+                                                .AsTask(bleLinkedCts.Token).ConfigureAwait(false);
+                                        }
+
+                                        if (checkDev != null)
+                                            bleStillConnected = (checkDev.ConnectionStatus == BluetoothConnectionStatus.Connected);
+                                    }
+                                    catch { }
+                                    finally
+                                    {
+                                        if (checkDev != null && (!_connectedBleDevices.TryGetValue(address, out var tracked) || !ReferenceEquals(tracked, checkDev)))
+                                        {
+                                            try { checkDev.Dispose(); } catch { }
+                                        }
+                                    }
+                                }
+
+                                if (bleStillConnected)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' is connected over BLE — routing to BLE disconnect.");
+                                    return await _bleStrategy.DisconnectAsync(address, targetName, token).ConfigureAwait(false);
+                                }
+
+                                _batteryService?.HandleDeviceDisconnected(address);
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' is already disconnected (Classic and BLE).");
+                                return DeviceOperationResult.AlreadyDisconnected($"'{targetName}' is already disconnected (Classic and BLE)");
+                            }
+
+                            bool isPeripheral = false;
+                            int codMajor = 0;
+                            int codMinor = 0;
+                            try
+                            {
+                                int cod = (int)device.ClassOfDevice.Value;
+                                codMajor = (cod >> 8) & 0x1F;
+                                codMinor = (cod >> 2) & 0x3F;
+                            }
+                            catch { }
+
+                            var classifiedType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
+                            if (classifiedType != BluetoothDeviceType.Unknown)
+                            {
+                                isPeripheral = DeviceClassifier.IsPeripheralType(classifiedType);
+                            }
+                            if (!isPeripheral)
+                            {
+                                var nameType = DeviceClassifier.ClassifyByName(targetName);
+                                if (nameType != BluetoothDeviceType.Unknown)
+                                {
+                                    isPeripheral = DeviceClassifier.IsPeripheralType(nameType);
+                                }
+                            }
+
+                            DeviceOperationResult disconnectedRes;
+                            if (isPeripheral)
+                            {
+                                disconnectedRes = await _classicHidStrategy.DisconnectAsync(address, targetName, token).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                disconnectedRes = await _classicAudioStrategy.DisconnectAsync(address, targetName, token).ConfigureAwait(false);
+                            }
+
+                            ReleaseConnectedBleHandle(address);
+                            return disconnectedRes;
                         }
                         catch (OperationCanceledException)
                         {
@@ -488,8 +515,17 @@ namespace bluetooth_turnon.Services
 
         public void Dispose()
         {
+            CancellationTokenSource ctsToDispose;
+            lock (_deviceOpCtsLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                ctsToDispose = _deviceOpCts;
+                _deviceOpCts = null;
+            }
+            try { ctsToDispose?.Cancel(); } catch { }
+            try { ctsToDispose?.Dispose(); } catch { }
             ReleaseAllConnectedBleHandles("disposing ConnectionService");
-            try { _deviceOpCts.Dispose(); } catch { }
             foreach (var sem in _deviceSemaphores.Values)
             {
                 try { sem.Dispose(); } catch { }

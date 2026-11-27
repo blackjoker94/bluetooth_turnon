@@ -718,6 +718,14 @@ namespace bluetooth_turnon.Services
             return false;
         }
 
+        private static BluetoothDeviceInfo FindPairedClassicDevice(ulong address)
+        {
+            using (var client = new BluetoothClient())
+            {
+                return client.PairedDevices?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
+            }
+        }
+
         public async Task<DeviceOperationResult> ConnectAsync(ulong address, string name, CancellationToken ct)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudioConnectionStrategy.ConnectAsync called for {address:X12}");
@@ -727,186 +735,181 @@ namespace bluetooth_turnon.Services
                 try
                 {
                     bool isBleSupported = await CheckIsBleSupportedAsync(address).ConfigureAwait(false);
-                    string targetDeviceName;
-                    using (var client = new BluetoothClient())
+                    var device = FindPairedClassicDevice(address);
+                    if (device == null)
                     {
-                        var paired = client.PairedDevices;
-                        var device = paired?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
-                        if (device == null)
-                        {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ClassicAudio: device {address:X12} not found in PairedDevices.");
-                            return DeviceOperationResult.DeviceNotFound($"Classic device {address:X12} not found in PairedDevices.");
-                        }
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ClassicAudio: device {address:X12} not found in PairedDevices.");
+                        return DeviceOperationResult.DeviceNotFound($"Classic device {address:X12} not found in PairedDevices.");
+                    }
 
-                        targetDeviceName = device.DeviceName ?? (name ?? "Audio Device");
+                    string targetDeviceName = device.DeviceName ?? (name ?? "Audio Device");
+                    device.Refresh();
+                    if (device.Connected)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetDeviceName}' is already connected.");
+                        return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected.");
+                    }
+
+                    // Step 2: Wake baseband link
+                    if (BluetoothManager.EnableStepWake)
+                    {
+                        var swWake = Stopwatch.StartNew();
+                        await WakeBasebandLinkAsync(address, ct).ConfigureAwait(false);
+                        swWake.Stop();
                         device.Refresh();
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 2: Wake] elapsed={swWake.ElapsedMilliseconds}ms, Connected={device.Connected}");
                         if (device.Connected)
                         {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetDeviceName}' is already connected.");
-                            return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected.");
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' connected after baseband wake in {swWake.ElapsedMilliseconds}ms.");
+                            _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                            return DeviceOperationResult.Succeeded($"'{targetDeviceName}' connected after baseband wake in {swWake.ElapsedMilliseconds}ms.");
                         }
+                    }
 
-                        // Step 2: Wake baseband link
-                        if (BluetoothManager.EnableStepWake)
+                    // Step 3: Best-effort Windows Core Audio (IKsControl)
+                    if (BluetoothManager.EnableStepCoreAudio)
+                    {
+                        var swCore = Stopwatch.StartNew();
+                        bool coreAudioTriggered = TrySendCoreAudioBtCommand(address, targetDeviceName, connect: true);
+                        swCore.Stop();
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 3: CoreAudio] triggered={coreAudioTriggered}, elapsed={swCore.ElapsedMilliseconds}ms");
+
+                        if (coreAudioTriggered)
                         {
-                            var swWake = Stopwatch.StartNew();
-                            await WakeBasebandLinkAsync(address, ct).ConfigureAwait(false);
-                            swWake.Stop();
-                            device.Refresh();
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 2: Wake] elapsed={swWake.ElapsedMilliseconds}ms, Connected={device.Connected}");
-                            if (device.Connected)
+                            for (int caAttempt = 1; caAttempt <= 3; caAttempt++)
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' connected after baseband wake in {swWake.ElapsedMilliseconds}ms.");
-                                _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
-                                return DeviceOperationResult.Succeeded($"'{targetDeviceName}' connected after baseband wake in {swWake.ElapsedMilliseconds}ms.");
-                            }
-                        }
-
-                        // Step 3: Best-effort Windows Core Audio (IKsControl)
-                        if (BluetoothManager.EnableStepCoreAudio)
-                        {
-                            var swCore = Stopwatch.StartNew();
-                            bool coreAudioTriggered = TrySendCoreAudioBtCommand(address, targetDeviceName, connect: true);
-                            swCore.Stop();
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 3: CoreAudio] triggered={coreAudioTriggered}, elapsed={swCore.ElapsedMilliseconds}ms");
-
-                            if (coreAudioTriggered)
-                            {
-                                for (int caAttempt = 1; caAttempt <= 3; caAttempt++)
-                                {
-                                    await Task.Delay(500, ct).ConfigureAwait(false);
-                                    try
-                                    {
-                                        device.Refresh();
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio reconnect verify attempt {caAttempt}/3: Connected={device.Connected}");
-                                        if (device.Connected)
-                                        {
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms.");
-                                            _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
-                                            return DeviceOperationResult.Succeeded($"'{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms.");
-                                        }
-                                    }
-                                    catch (OperationCanceledException) { throw; }
-                                    catch (Exception ex)
-                                    {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio verify attempt {caAttempt} exception: {ex.Message}");
-                                    }
-                                }
-                            }
-                        }
-
-                        // Step 4: Two-pass service state cycle
-                        if (BluetoothManager.EnableStepServiceCycle)
-                        {
-                            var swCycle = Stopwatch.StartNew();
-                            var candidateProfiles = new[]
-                            {
-                                BluetoothService.AudioSink,
-                                BluetoothService.Handsfree,
-                                BluetoothService.Headset
-                            };
-
-                            var profilesToCycle = new List<Guid>();
-                            try
-                            {
-                                var installed = device.InstalledServices;
-                                if (installed != null && installed.Count > 0)
-                                {
-                                    foreach (var cand in candidateProfiles)
-                                    {
-                                        if (installed.Contains(cand))
-                                        {
-                                            profilesToCycle.Add(cand);
-                                        }
-                                    }
-                                }
-                            }
-                            catch { }
-
-                            if (profilesToCycle.Count == 0)
-                            {
-                                profilesToCycle.Add(BluetoothService.AudioSink);
-                            }
-
-                            var disabledProfiles = new List<Guid>();
-                            try
-                            {
-                                foreach (var profile in profilesToCycle)
-                                {
-                                    if (ct.IsCancellationRequested) break;
-                                    try
-                                    {
-                                        RecordPendingProfileRestore(address, profile);
-                                        device.SetServiceState(profile, false);
-                                        disabledProfiles.Add(profile);
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) succeeded for '{targetDeviceName}'");
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        ClearPendingProfileRestore(address, profile);
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) note: {ex.Message}");
-                                    }
-                                }
-
-                                if (disabledProfiles.Count > 0)
-                                {
-                                    await Task.Delay(200, ct).ConfigureAwait(false);
-                                }
-                            }
-                            finally
-                            {
-                                foreach (var profile in disabledProfiles)
-                                {
-                                    try
-                                    {
-                                        device.SetServiceState(profile, true);
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) restored for '{targetDeviceName}'");
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) cleanup note: {ex.Message}");
-                                    }
-                                    finally
-                                    {
-                                        ClearPendingProfileRestore(address, profile);
-                                    }
-                                }
-                            }
-
-                            ct.ThrowIfCancellationRequested();
-
-                            await Task.Delay(500, ct).ConfigureAwait(false);
-
-                            bool connected = false;
-                            for (int attempt = 1; attempt <= 5; attempt++)
-                            {
+                                await Task.Delay(500, ct).ConfigureAwait(false);
                                 try
                                 {
-                                    if (attempt > 1) await Task.Delay(500, ct).ConfigureAwait(false);
                                     device.Refresh();
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt}/5: Connected={device.Connected}");
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio reconnect verify attempt {caAttempt}/3: Connected={device.Connected}");
                                     if (device.Connected)
                                     {
-                                        connected = true;
-                                        break;
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms.");
+                                        _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                                        return DeviceOperationResult.Succeeded($"'{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms.");
                                     }
                                 }
                                 catch (OperationCanceledException) { throw; }
                                 catch (Exception ex)
                                 {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt} exception: {ex.Message}");
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio verify attempt {caAttempt} exception: {ex.Message}");
+                                }
+                            }
+                        }
+                    }
+
+                    // Step 4: Two-pass service state cycle
+                    if (BluetoothManager.EnableStepServiceCycle)
+                    {
+                        var swCycle = Stopwatch.StartNew();
+                        var candidateProfiles = new[]
+                        {
+                            BluetoothService.AudioSink,
+                            BluetoothService.Handsfree,
+                            BluetoothService.Headset
+                        };
+
+                        var profilesToCycle = new List<Guid>();
+                        try
+                        {
+                            var installed = device.InstalledServices;
+                            if (installed != null && installed.Count > 0)
+                            {
+                                foreach (var cand in candidateProfiles)
+                                {
+                                    if (installed.Contains(cand))
+                                    {
+                                        profilesToCycle.Add(cand);
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+
+                        if (profilesToCycle.Count == 0)
+                        {
+                            profilesToCycle.Add(BluetoothService.AudioSink);
+                        }
+
+                        var disabledProfiles = new List<Guid>();
+                        try
+                        {
+                            foreach (var profile in profilesToCycle)
+                            {
+                                if (ct.IsCancellationRequested) break;
+                                try
+                                {
+                                    RecordPendingProfileRestore(address, profile);
+                                    device.SetServiceState(profile, false);
+                                    disabledProfiles.Add(profile);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) succeeded for '{targetDeviceName}'");
+                                }
+                                catch (Exception ex)
+                                {
+                                    ClearPendingProfileRestore(address, profile);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) note: {ex.Message}");
                                 }
                             }
 
-                            swCycle.Stop();
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 4: ServiceCycle] elapsed={swCycle.ElapsedMilliseconds}ms, Connected={connected}");
-
-                            if (connected)
+                            if (disabledProfiles.Count > 0)
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' connected successfully via service state cycle in {swCycle.ElapsedMilliseconds}ms.");
-                                _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
-                                return DeviceOperationResult.Succeeded($"'{targetDeviceName}' connected successfully via service state cycle in {swCycle.ElapsedMilliseconds}ms.");
+                                await Task.Delay(200, ct).ConfigureAwait(false);
                             }
+                        }
+                        finally
+                        {
+                            foreach (var profile in disabledProfiles)
+                            {
+                                try
+                                {
+                                    device.SetServiceState(profile, true);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) restored for '{targetDeviceName}'");
+                                }
+                                catch (Exception ex)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) cleanup note: {ex.Message}");
+                                }
+                                finally
+                                {
+                                    ClearPendingProfileRestore(address, profile);
+                                }
+                            }
+                        }
+
+                        ct.ThrowIfCancellationRequested();
+
+                        await Task.Delay(500, ct).ConfigureAwait(false);
+
+                        bool connected = false;
+                        for (int attempt = 1; attempt <= 5; attempt++)
+                        {
+                            try
+                            {
+                                if (attempt > 1) await Task.Delay(500, ct).ConfigureAwait(false);
+                                device.Refresh();
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt}/5: Connected={device.Connected}");
+                                if (device.Connected)
+                                {
+                                    connected = true;
+                                    break;
+                                }
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt} exception: {ex.Message}");
+                            }
+                        }
+
+                        swCycle.Stop();
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 4: ServiceCycle] elapsed={swCycle.ElapsedMilliseconds}ms, Connected={connected}");
+
+                        if (connected)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' connected successfully via service state cycle in {swCycle.ElapsedMilliseconds}ms.");
+                            _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                            return DeviceOperationResult.Succeeded($"'{targetDeviceName}' connected successfully via service state cycle in {swCycle.ElapsedMilliseconds}ms.");
                         }
                     }
 
@@ -952,19 +955,16 @@ namespace bluetooth_turnon.Services
                         if (_radioService.UserRequestedAdapterOff) return DeviceOperationResult.Cancelled("User requested adapter OFF during radio bounce.");
                         await Task.Delay(1000, ct).ConfigureAwait(false);
 
-                        using (var bounceClient = new BluetoothClient())
+                        var bounceDevice = FindPairedClassicDevice(address);
+                        if (bounceDevice != null)
                         {
-                            var bounceDevice = bounceClient.PairedDevices?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
-                            if (bounceDevice != null)
+                            bounceDevice.Refresh();
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Radio bounce verify attempt {attempt}/8: Connected={bounceDevice.Connected}");
+                            if (bounceDevice.Connected)
                             {
-                                bounceDevice.Refresh();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Radio bounce verify attempt {attempt}/8: Connected={bounceDevice.Connected}");
-                                if (bounceDevice.Connected)
-                                {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{bounceDevice.DeviceName}' connected successfully after radio bounce on attempt {attempt}/8.");
-                                    _batteryService?.ScheduleDeferredBatteryQuery(address, bounceDevice.DeviceName, isClassicOnly: !isBleSupported, immediate: true);
-                                    return DeviceOperationResult.Succeeded($"'{bounceDevice.DeviceName}' connected successfully after radio bounce on attempt {attempt}/8.");
-                                }
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{bounceDevice.DeviceName}' connected successfully after radio bounce on attempt {attempt}/8.");
+                                _batteryService?.ScheduleDeferredBatteryQuery(address, bounceDevice.DeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                                return DeviceOperationResult.Succeeded($"'{bounceDevice.DeviceName}' connected successfully after radio bounce on attempt {attempt}/8.");
                             }
                         }
                     }
@@ -991,88 +991,84 @@ namespace bluetooth_turnon.Services
             {
                 try
                 {
-                    using (var client = new BluetoothClient())
+                    var device = FindPairedClassicDevice(address);
+                    if (device == null)
                     {
-                        var paired = client.PairedDevices;
-                        var device = paired?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == address);
-                        if (device == null)
-                        {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ClassicAudio: device {address:X12} not found in PairedDevices.");
-                            return DeviceOperationResult.DeviceNotFound($"Classic device {address:X12} not found in PairedDevices.");
-                        }
-
-                        string targetName = device.DeviceName ?? (name ?? "Audio Device");
-                        device.Refresh();
-                        if (!device.Connected)
-                        {
-                            _batteryService?.HandleDeviceDisconnected(address);
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetName}' is already disconnected.");
-                            return DeviceOperationResult.AlreadyDisconnected($"'{targetName}' is already disconnected.");
-                        }
-
-                        // Step 2: Core Audio disconnect
-                        if (BluetoothManager.EnableDisconnectCoreAudio)
-                        {
-                            try
-                            {
-                                var swCad = Stopwatch.StartNew();
-                                bool coreAudioTriggered = TrySendCoreAudioBtCommand(address, targetName, connect: false);
-                                swCad.Stop();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Disconnect Step 2: CoreAudio] triggered={coreAudioTriggered}, elapsed={swCad.ElapsedMilliseconds}ms");
-                            }
-                            catch (Exception ex)
-                            {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio disconnect note: {ex.Message}");
-                            }
-                        }
-
-                        // Step 3: IOCTL disconnect
-                        if (BluetoothManager.EnableDisconnectIoctl)
-                        {
-                            try
-                            {
-                                var swIoctl = Stopwatch.StartNew();
-                                bool ioctlSuccess = NativeMethods.DisconnectDeviceViaIoctl(address);
-                                swIoctl.Stop();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Disconnect Step 3: IOCTL] result={ioctlSuccess}, elapsed={swIoctl.ElapsedMilliseconds}ms");
-                            }
-                            catch (Exception ex)
-                            {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Native IOCTL disconnect note: {ex.Message}");
-                            }
-                        }
-
-                        // Step 4: Polling window
-                        bool disconnected = false;
-                        for (int attempt = 1; attempt <= 5; attempt++)
-                        {
-                            await Task.Delay(800, ct).ConfigureAwait(false);
-                            try
-                            {
-                                device.Refresh();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt}/5: Connected={device.Connected}");
-                                if (!device.Connected)
-                                {
-                                    disconnected = true;
-                                    break;
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt} exception: {ex.Message}");
-                            }
-                        }
-
-                        if (disconnected || !device.Connected)
-                        {
-                            _batteryService?.HandleDeviceDisconnected(address);
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' disconnected successfully.");
-                            return DeviceOperationResult.Succeeded($"'{targetName}' disconnected successfully.");
-                        }
-
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ClassicAudio: Disconnect failed for '{targetName}'.");
-                        return DeviceOperationResult.Failed($"Disconnect failed for '{targetName}'.");
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ClassicAudio: device {address:X12} not found in PairedDevices.");
+                        return DeviceOperationResult.DeviceNotFound($"Classic device {address:X12} not found in PairedDevices.");
                     }
+
+                    string targetName = device.DeviceName ?? (name ?? "Audio Device");
+                    device.Refresh();
+                    if (!device.Connected)
+                    {
+                        _batteryService?.HandleDeviceDisconnected(address);
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetName}' is already disconnected.");
+                        return DeviceOperationResult.AlreadyDisconnected($"'{targetName}' is already disconnected.");
+                    }
+
+                    // Step 2: Core Audio disconnect
+                    if (BluetoothManager.EnableDisconnectCoreAudio)
+                    {
+                        try
+                        {
+                            var swCad = Stopwatch.StartNew();
+                            bool coreAudioTriggered = TrySendCoreAudioBtCommand(address, targetName, connect: false);
+                            swCad.Stop();
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Disconnect Step 2: CoreAudio] triggered={coreAudioTriggered}, elapsed={swCad.ElapsedMilliseconds}ms");
+                        }
+                        catch (Exception ex)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio disconnect note: {ex.Message}");
+                        }
+                    }
+
+                    // Step 3: IOCTL disconnect
+                    if (BluetoothManager.EnableDisconnectIoctl)
+                    {
+                        try
+                        {
+                            var swIoctl = Stopwatch.StartNew();
+                            bool ioctlSuccess = NativeMethods.DisconnectDeviceViaIoctl(address);
+                            swIoctl.Stop();
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Disconnect Step 3: IOCTL] result={ioctlSuccess}, elapsed={swIoctl.ElapsedMilliseconds}ms");
+                        }
+                        catch (Exception ex)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Native IOCTL disconnect note: {ex.Message}");
+                        }
+                    }
+
+                    // Step 4: Polling window
+                    bool disconnected = false;
+                    for (int attempt = 1; attempt <= 5; attempt++)
+                    {
+                        await Task.Delay(800, ct).ConfigureAwait(false);
+                        try
+                        {
+                            device.Refresh();
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt}/5: Connected={device.Connected}");
+                            if (!device.Connected)
+                            {
+                                disconnected = true;
+                                break;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt} exception: {ex.Message}");
+                        }
+                    }
+
+                    if (disconnected || !device.Connected)
+                    {
+                        _batteryService?.HandleDeviceDisconnected(address);
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' disconnected successfully.");
+                        return DeviceOperationResult.Succeeded($"'{targetName}' disconnected successfully.");
+                    }
+
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ClassicAudio: Disconnect failed for '{targetName}'.");
+                    return DeviceOperationResult.Failed($"Disconnect failed for '{targetName}'.");
                 }
                 catch (OperationCanceledException)
                 {
