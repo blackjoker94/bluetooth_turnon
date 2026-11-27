@@ -24,6 +24,7 @@ namespace bluetooth_turnon.Services
         private readonly object _watcherDebounceLock = new object();
         private readonly ConcurrentDictionary<ulong, (string Name, BluetoothDeviceType Type, bool IsConnected)> _cachedDevices =
             new ConcurrentDictionary<ulong, (string Name, BluetoothDeviceType Type, bool IsConnected)>();
+        private readonly ConcurrentDictionary<ulong, byte> _bleAddresses = new ConcurrentDictionary<ulong, byte>();
         private System.Threading.Timer _watcherDebounceTimer;
         private readonly object _snapshotLock = new object();
         private IReadOnlyList<DeviceInfo> _cachedPairedDevicesSnapshot;
@@ -39,6 +40,17 @@ namespace bluetooth_turnon.Services
             _radioService = radioService ?? throw new ArgumentNullException(nameof(radioService));
             _batteryService = batteryService;
             _connectionService = connectionService;
+            _radioService.RadioTurnedOff += OnRadioTurnedOff;
+        }
+
+        private void OnRadioTurnedOff(string reason)
+        {
+            if (!_radioService.IsRadioBounceInProgress || _radioService.UserRequestedAdapterOff)
+            {
+                _cachedDevices.Clear();
+                _bleAddresses.Clear();
+                InvalidateDeviceSnapshotCache();
+            }
         }
 
         public void InvalidateDeviceSnapshotCache()
@@ -102,6 +114,8 @@ namespace bluetooth_turnon.Services
             if (state != true)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "GetPairedDevicesAsync: adapter is off or absent, returning empty list");
+                _cachedDevices.Clear();
+                _bleAddresses.Clear();
                 InvalidateDeviceSnapshotCache();
                 return new List<DeviceInfo>();
             }
@@ -208,19 +222,21 @@ namespace bluetooth_turnon.Services
                     bool classicErrored = false;
                     bool bleErrored = false;
 
+                    DeviceInformationCollection bleCollection = null;
                     var pairedBleAddresses = new HashSet<ulong>();
                     var pairedBleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     try
                     {
-                        string preBleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
-                        var preBleCollection = await DeviceInformation.FindAllAsync(
-                            preBleSelector,
+                        string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
+                        bleCollection = await DeviceInformation.FindAllAsync(
+                            bleSelector,
                             new string[] { "System.Devices.Aep.IsConnected" }
                         ).AsTask(ct).ConfigureAwait(false);
 
-                        if (preBleCollection != null)
+                        if (bleCollection != null)
                         {
-                            foreach (var devInfo in preBleCollection)
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: Found {bleCollection.Count} paired BLE device(s)");
+                            foreach (var devInfo in bleCollection)
                             {
                                 if (!string.IsNullOrEmpty(devInfo.Name))
                                     pairedBleNames.Add(devInfo.Name);
@@ -230,9 +246,11 @@ namespace bluetooth_turnon.Services
                             }
                         }
                     }
+                    catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: Pre-scan BLE collection note: {ex.Message}");
+                        bleErrored = true;
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync BLE enumeration exception: {ex.Message}");
                     }
 
                     // 1. Enumerate Classic Bluetooth paired devices
@@ -260,6 +278,11 @@ namespace bluetooth_turnon.Services
                                     bool isConnected = device.Connected;
                                     ulong address = 0;
                                     try { address = device.DeviceAddress.ToUInt64(); } catch { }
+                                    if (address == 0)
+                                    {
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: Classic device '{device.DeviceName}' address was 0; skipping");
+                                        continue;
+                                    }
 
                                     string name = string.IsNullOrWhiteSpace(device.DeviceName)
                                         ? "Unknown Device"
@@ -357,18 +380,11 @@ namespace bluetooth_turnon.Services
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync Classic enumeration exception: {ex.Message}");
                     }
 
-                    // 2. Enumerate Bluetooth LE paired devices
-                    try
+                    // 2. Enumerate Bluetooth LE paired devices (reusing bleCollection from single query)
+                    if (bleCollection != null)
                     {
-                        string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
-                        var bleCollection = await DeviceInformation.FindAllAsync(
-                            bleSelector,
-                            new string[] { "System.Devices.Aep.IsConnected" }
-                        ).AsTask(ct).ConfigureAwait(false);
-
-                        if (bleCollection != null)
+                        try
                         {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: Found {bleCollection.Count} paired BLE device(s)");
                             foreach (var devInfo in bleCollection)
                             {
                                 ct.ThrowIfCancellationRequested();
@@ -511,12 +527,12 @@ namespace bluetooth_turnon.Services
                                 }
                             }
                         }
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        bleErrored = true;
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync BLE enumeration exception: {ex.Message}");
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex)
+                        {
+                            bleErrored = true;
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync BLE enumeration exception: {ex.Message}");
+                        }
                     }
 
                     if (ct.IsCancellationRequested || _radioService.IsRadioBounceInProgress)
@@ -539,9 +555,32 @@ namespace bluetooth_turnon.Services
                         }
                     }
 
+                    var activeAddresses = new HashSet<ulong>();
                     foreach (var d in list)
                     {
+                        activeAddresses.Add(d.Address);
                         _cachedDevices[d.Address] = (d.Name, d.DeviceType, d.IsConnected);
+                    }
+                    foreach (var bleAddr in pairedBleAddresses)
+                    {
+                        _bleAddresses[bleAddr] = 0;
+                    }
+                    if (!classicErrored && !bleErrored)
+                    {
+                        foreach (var key in _cachedDevices.Keys)
+                        {
+                            if (!activeAddresses.Contains(key))
+                            {
+                                _cachedDevices.TryRemove(key, out _);
+                            }
+                        }
+                        foreach (var key in _bleAddresses.Keys)
+                        {
+                            if (!pairedBleAddresses.Contains(key))
+                            {
+                                _bleAddresses.TryRemove(key, out _);
+                            }
+                        }
                     }
 
                     return (IReadOnlyList<DeviceInfo>)list.OrderByDescending(d => d.IsConnected).ThenBy(d => d.Name).ToList();
@@ -639,6 +678,125 @@ namespace bluetooth_turnon.Services
             }
         }
 
+        private static bool IsPeripheralDeviceType(BluetoothDeviceType type)
+        {
+            return type == BluetoothDeviceType.Mouse ||
+                   type == BluetoothDeviceType.Keyboard ||
+                   type == BluetoothDeviceType.Controller;
+        }
+
+        private bool TryFindConnectedBlePeripheralFromTracker(
+            ulong currentTargetAddress,
+            HashSet<ulong> liveDisconnectedBleAddresses,
+            out string peripheralName,
+            out BluetoothDeviceType peripheralType)
+        {
+            peripheralName = null;
+            peripheralType = BluetoothDeviceType.Unknown;
+            if (_connectionService == null) return false;
+
+            foreach (var kvp in _connectionService.ConnectedBleDevices)
+            {
+                var dev = kvp.Value;
+                if (dev == null) continue;
+
+                if (dev.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                {
+                    if (kvp.Key == currentTargetAddress) continue;
+                    var type = DeviceClassifier.ClassifyByAppearance(dev.Appearance.Category, dev.Appearance.SubCategory);
+                    if (type == BluetoothDeviceType.Unknown)
+                    {
+                        type = DeviceClassifier.ClassifyByName(dev.Name);
+                    }
+                    if (IsPeripheralDeviceType(type))
+                    {
+                        peripheralName = dev.Name;
+                        peripheralType = type;
+                        return true;
+                    }
+                }
+                else
+                {
+                    liveDisconnectedBleAddresses?.Add(kvp.Key);
+                }
+            }
+            return false;
+        }
+
+        private bool TryInspectLiveClassicPeripherals(
+            ulong currentTargetAddress,
+            HashSet<ulong> pairedClassicAddresses,
+            HashSet<ulong> liveDisconnectedClassicOnlyAddresses,
+            out bool classicSucceeded,
+            out string peripheralName,
+            out BluetoothDeviceType peripheralType)
+        {
+            classicSucceeded = false;
+            peripheralName = null;
+            peripheralType = BluetoothDeviceType.Unknown;
+
+            try
+            {
+                using (var client = new BluetoothClient())
+                {
+                    var paired = client.PairedDevices;
+                    classicSucceeded = true;
+                    if (paired == null) return false;
+
+                    foreach (var d in paired)
+                    {
+                        try { d.Refresh(); } catch { }
+
+                        ulong addr = 0;
+                        try { addr = d.DeviceAddress.ToUInt64(); } catch { }
+                        if (addr != 0)
+                        {
+                            pairedClassicAddresses?.Add(addr);
+                        }
+
+                        if (!d.Connected)
+                        {
+                            if (addr != 0 && !_bleAddresses.ContainsKey(addr))
+                            {
+                                liveDisconnectedClassicOnlyAddresses?.Add(addr);
+                                if (_cachedDevices.TryGetValue(addr, out var cached) && cached.IsConnected)
+                                {
+                                    _cachedDevices[addr] = (cached.Name, cached.Type, false);
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (addr == currentTargetAddress) continue;
+
+                        int cod = 0;
+                        try { cod = (int)d.ClassOfDevice.Value; } catch { }
+                        int major = (cod >> 8) & 0x1F;
+                        int minor = (cod >> 2) & 0x3F;
+                        var type = DeviceClassifier.ClassifyByCod(major, minor);
+                        if (type == BluetoothDeviceType.Unknown)
+                        {
+                            type = DeviceClassifier.ClassifyByName(d.DeviceName);
+                        }
+
+                        if (IsPeripheralDeviceType(type))
+                        {
+                            peripheralName = d.DeviceName;
+                            peripheralType = type;
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                classicSucceeded = false;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"Classic peripheral check exception: {ex.Message}");
+            }
+
+            return false;
+        }
+
         public bool HasConnectedPeripherals(ulong currentTargetAddress, out string peripheralName, out BluetoothDeviceType peripheralType)
         {
             peripheralName = null;
@@ -657,70 +815,49 @@ namespace bluetooth_turnon.Services
 
             try
             {
-                if (_connectionService != null)
+                if (_radioService.BluetoothRadio != null && _radioService.BluetoothRadio.State != RadioState.On)
                 {
-                    foreach (var kvp in _connectionService.ConnectedBleDevices)
-                    {
-                        if (kvp.Key == currentTargetAddress) continue;
-                        var dev = kvp.Value;
-                        if (dev != null && dev.ConnectionStatus == BluetoothConnectionStatus.Connected)
-                        {
-                            var type = DeviceClassifier.ClassifyByAppearance(dev.Appearance.Category, dev.Appearance.SubCategory);
-                            if (type == BluetoothDeviceType.Unknown)
-                            {
-                                type = DeviceClassifier.ClassifyByName(dev.Name);
-                            }
-                            if (type == BluetoothDeviceType.Mouse || type == BluetoothDeviceType.Keyboard || type == BluetoothDeviceType.Controller)
-                            {
-                                peripheralName = dev.Name;
-                                peripheralType = type;
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"HasConnectedPeripherals: Active BLE peripheral found: '{dev.Name}' ({type})");
-                                return true;
-                            }
-                        }
-                    }
+                    _cachedDevices.Clear();
+                    _bleAddresses.Clear();
+                    return false;
                 }
 
+                var liveDisconnectedAddresses = new HashSet<ulong>();
+
+                // 1. Live tracked BLE connections
+                if (TryFindConnectedBlePeripheralFromTracker(currentTargetAddress, liveDisconnectedAddresses, out peripheralName, out peripheralType))
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"HasConnectedPeripherals: Active BLE peripheral found: '{peripheralName}' ({peripheralType})");
+                    return true;
+                }
+
+                // 2. Live Classic paired devices (with d.Refresh()) before falling back to _cachedDevices
+                var pairedClassicAddresses = new HashSet<ulong>();
+                if (TryInspectLiveClassicPeripherals(currentTargetAddress, pairedClassicAddresses, liveDisconnectedAddresses, out bool classicSucceeded, out peripheralName, out peripheralType))
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"HasConnectedPeripherals: Active Classic peripheral found: '{peripheralName}' ({peripheralType})");
+                    return true;
+                }
+
+                // 3. Remaining cached devices (for OS-managed BLE HID peripherals), skipping disconnected or unpaired Classic entries
                 foreach (var kvp in _cachedDevices)
                 {
                     if (kvp.Key == currentTargetAddress) continue;
-                    if (kvp.Value.IsConnected && (kvp.Value.Type == BluetoothDeviceType.Mouse || kvp.Value.Type == BluetoothDeviceType.Keyboard || kvp.Value.Type == BluetoothDeviceType.Controller))
+                    if (!kvp.Value.IsConnected) continue;
+                    if (liveDisconnectedAddresses.Contains(kvp.Key)) continue;
+
+                    if (classicSucceeded && !_bleAddresses.ContainsKey(kvp.Key) && !pairedClassicAddresses.Contains(kvp.Key))
+                    {
+                        _cachedDevices.TryRemove(kvp.Key, out _);
+                        continue;
+                    }
+
+                    if (IsPeripheralDeviceType(kvp.Value.Type))
                     {
                         peripheralName = kvp.Value.Name;
                         peripheralType = kvp.Value.Type;
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"HasConnectedPeripherals: Active cached peripheral found: '{peripheralName}' ({peripheralType})");
                         return true;
-                    }
-                }
-
-                using (var client = new BluetoothClient())
-                {
-                    var paired = client.PairedDevices;
-                    if (paired != null)
-                    {
-                        foreach (var d in paired)
-                        {
-                            if (d.DeviceAddress.ToUInt64() == currentTargetAddress) continue;
-                            if (d.Connected)
-                            {
-                                int cod = (int)d.ClassOfDevice.Value;
-                                int major = (cod >> 8) & 0x1F;
-                                int minor = (cod >> 2) & 0x3F;
-                                var type = DeviceClassifier.ClassifyByCod(major, minor);
-                                if (type == BluetoothDeviceType.Unknown)
-                                {
-                                    type = DeviceClassifier.ClassifyByName(d.DeviceName);
-                                }
-
-                                if (type == BluetoothDeviceType.Mouse || type == BluetoothDeviceType.Keyboard || type == BluetoothDeviceType.Controller)
-                                {
-                                    peripheralName = d.DeviceName;
-                                    peripheralType = type;
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"HasConnectedPeripherals: Active Classic peripheral found: '{d.DeviceName}' ({type})");
-                                    return true;
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -744,41 +881,25 @@ namespace bluetooth_turnon.Services
 
             try
             {
-                // 1. ConnectionService connected BLE devices
-                if (_connectionService != null)
+                if (_radioService.BluetoothRadio != null && _radioService.BluetoothRadio.State != RadioState.On)
                 {
-                    foreach (var kvp in _connectionService.ConnectedBleDevices)
-                    {
-                        if (kvp.Key == currentTargetAddress) continue;
-                        var dev = kvp.Value;
-                        if (dev != null && dev.ConnectionStatus == BluetoothConnectionStatus.Connected)
-                        {
-                            var type = DeviceClassifier.ClassifyByAppearance(dev.Appearance.Category, dev.Appearance.SubCategory);
-                            if (type == BluetoothDeviceType.Unknown)
-                            {
-                                type = DeviceClassifier.ClassifyByName(dev.Name);
-                            }
-                            if (type == BluetoothDeviceType.Mouse || type == BluetoothDeviceType.Keyboard || type == BluetoothDeviceType.Controller)
-                            {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Active BLE peripheral found: '{dev.Name}' ({type})");
-                                return (true, dev.Name, type);
-                            }
-                        }
-                    }
+                    _cachedDevices.Clear();
+                    _bleAddresses.Clear();
+                    return (false, null, BluetoothDeviceType.Unknown);
                 }
 
-                // 2. Cached devices
-                foreach (var kvp in _cachedDevices)
+                var liveDisconnectedAddresses = new HashSet<ulong>();
+
+                // 1. Live tracked BLE devices
+                if (TryFindConnectedBlePeripheralFromTracker(currentTargetAddress, liveDisconnectedAddresses, out string trackerName, out BluetoothDeviceType trackerType))
                 {
-                    if (kvp.Key == currentTargetAddress) continue;
-                    if (kvp.Value.IsConnected && (kvp.Value.Type == BluetoothDeviceType.Mouse || kvp.Value.Type == BluetoothDeviceType.Keyboard || kvp.Value.Type == BluetoothDeviceType.Controller))
-                    {
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Active cached peripheral found: '{kvp.Value.Name}' ({kvp.Value.Type})");
-                        return (true, kvp.Value.Name, kvp.Value.Type);
-                    }
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Active BLE peripheral found: '{trackerName}' ({trackerType})");
+                    return (true, trackerName, trackerType);
                 }
 
-                // 3. WinRT DeviceInformation paired BLE devices (includes Windows boot-connected BLE HID devices)
+                // 2. Live WinRT DeviceInformation paired BLE devices (includes Windows boot-connected BLE HID devices)
+                bool bleCheckSucceeded = false;
+                var livePairedBleAddresses = new HashSet<ulong>();
                 try
                 {
                     string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
@@ -787,13 +908,18 @@ namespace bluetooth_turnon.Services
                         new string[] { "System.Devices.Aep.IsConnected" }
                     ).AsTask(ct).ConfigureAwait(false);
 
+                    bleCheckSucceeded = true;
                     if (bleCollection != null)
                     {
                         foreach (var devInfo in bleCollection)
                         {
                             ct.ThrowIfCancellationRequested();
                             ulong parsedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(devInfo.Id);
-                            if (parsedAddr != 0 && parsedAddr == currentTargetAddress) continue;
+                            if (parsedAddr != 0)
+                            {
+                                livePairedBleAddresses.Add(parsedAddr);
+                                _bleAddresses[parsedAddr] = 0;
+                            }
 
                             bool isConnectedProp = false;
                             if (devInfo.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool bConn)
@@ -801,38 +927,46 @@ namespace bluetooth_turnon.Services
                                 isConnectedProp = bConn;
                             }
 
-                            if (isConnectedProp)
+                            if (!isConnectedProp)
                             {
-                                var type = DeviceClassifier.ClassifyByName(devInfo.Name);
-                                if (type == BluetoothDeviceType.Mouse || type == BluetoothDeviceType.Keyboard || type == BluetoothDeviceType.Controller)
-                                {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Connected paired BLE HID found via AEP property: '{devInfo.Name}' ({type})");
-                                    return (true, devInfo.Name, type);
-                                }
+                                if (parsedAddr != 0) liveDisconnectedAddresses.Add(parsedAddr);
+                                continue;
+                            }
 
-                                BluetoothLEDevice bleDev = null;
-                                try
+                            if (parsedAddr != 0 && parsedAddr == currentTargetAddress) continue;
+
+                            var type = DeviceClassifier.ClassifyByName(devInfo.Name);
+                            if (IsPeripheralDeviceType(type))
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Connected paired BLE HID found via AEP property: '{devInfo.Name}' ({type})");
+                                return (true, devInfo.Name, type);
+                            }
+
+                            BluetoothLEDevice bleDev = null;
+                            try
+                            {
+                                using (var lookupCts = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+                                using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, lookupCts.Token))
                                 {
-                                    using (var lookupCts = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
-                                    using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, lookupCts.Token))
+                                    bleDev = await BluetoothLEDevice.FromIdAsync(devInfo.Id).AsTask(linkedCts.Token).ConfigureAwait(false);
+                                }
+                                if (bleDev != null)
+                                {
+                                    ulong bleAddr = bleDev.BluetoothAddress != 0 ? bleDev.BluetoothAddress : parsedAddr;
+                                    if (bleAddr != 0 && bleAddr == currentTargetAddress) continue;
+
+                                    var appType = DeviceClassifier.ClassifyByAppearance(bleDev.Appearance.Category, bleDev.Appearance.SubCategory);
+                                    if (IsPeripheralDeviceType(appType))
                                     {
-                                        bleDev = await BluetoothLEDevice.FromIdAsync(devInfo.Id).AsTask(linkedCts.Token).ConfigureAwait(false);
-                                    }
-                                    if (bleDev != null)
-                                    {
-                                        var appType = DeviceClassifier.ClassifyByAppearance(bleDev.Appearance.Category, bleDev.Appearance.SubCategory);
-                                        if (appType == BluetoothDeviceType.Mouse || appType == BluetoothDeviceType.Keyboard || appType == BluetoothDeviceType.Controller)
-                                        {
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Connected paired BLE HID found via appearance: '{bleDev.Name}' ({appType})");
-                                            return (true, bleDev.Name, appType);
-                                        }
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Connected paired BLE HID found via appearance: '{bleDev.Name}' ({appType})");
+                                        return (true, bleDev.Name, appType);
                                     }
                                 }
-                                catch { }
-                                finally
-                                {
-                                    try { bleDev?.Dispose(); } catch { }
-                                }
+                            }
+                            catch { }
+                            finally
+                            {
+                                try { bleDev?.Dispose(); } catch { }
                             }
                         }
                     }
@@ -840,53 +974,75 @@ namespace bluetooth_turnon.Services
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
+                    bleCheckSucceeded = false;
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"CheckConnectedPeripheralsAsync: BLE AEP check note: {ex.Message}");
                 }
 
-                // 4. Classic Bluetooth paired devices on background thread
+                // 3. Live Classic Bluetooth paired devices on background thread (with d.Refresh())
+                var pairedClassicAddresses = new HashSet<ulong>();
                 var classicResult = await Task.Run(() =>
                 {
-                    try
-                    {
-                        using (var client = new BluetoothClient())
-                        {
-                            var paired = client.PairedDevices;
-                            if (paired != null)
-                            {
-                                foreach (var d in paired)
-                                {
-                                    if (d.DeviceAddress.ToUInt64() == currentTargetAddress) continue;
-                                    if (d.Connected)
-                                    {
-                                        int cod = (int)d.ClassOfDevice.Value;
-                                        int major = (cod >> 8) & 0x1F;
-                                        int minor = (cod >> 2) & 0x3F;
-                                        var type = DeviceClassifier.ClassifyByCod(major, minor);
-                                        if (type == BluetoothDeviceType.Unknown)
-                                        {
-                                            type = DeviceClassifier.ClassifyByName(d.DeviceName);
-                                        }
-
-                                        if (type == BluetoothDeviceType.Mouse || type == BluetoothDeviceType.Keyboard || type == BluetoothDeviceType.Controller)
-                                        {
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Active Classic peripheral found: '{d.DeviceName}' ({type})");
-                                            return (true, d.DeviceName, type);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"CheckConnectedPeripheralsAsync Classic check exception: {ex.Message}");
-                    }
-                    return (false, (string)null, BluetoothDeviceType.Unknown);
+                    bool found = TryInspectLiveClassicPeripherals(
+                        currentTargetAddress,
+                        pairedClassicAddresses,
+                        liveDisconnectedAddresses,
+                        out bool classicOk,
+                        out string cName,
+                        out BluetoothDeviceType cType);
+                    return (found, cName, cType, classicOk);
                 }, ct).ConfigureAwait(false);
 
-                if (classicResult.Item1)
+                bool classicCheckSucceeded = classicResult.classicOk;
+                if (classicResult.found)
                 {
-                    return classicResult;
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Active Classic peripheral found: '{classicResult.cName}' ({classicResult.cType})");
+                    return (true, classicResult.cName, classicResult.cType);
+                }
+
+                // Prune unpaired entries from _cachedDevices when live queries succeeded
+                if (bleCheckSucceeded && classicCheckSucceeded)
+                {
+                    foreach (var key in _cachedDevices.Keys)
+                    {
+                        if (!livePairedBleAddresses.Contains(key) && !pairedClassicAddresses.Contains(key))
+                        {
+                            _cachedDevices.TryRemove(key, out _);
+                        }
+                    }
+                    foreach (var key in _bleAddresses.Keys)
+                    {
+                        if (!livePairedBleAddresses.Contains(key))
+                        {
+                            _bleAddresses.TryRemove(key, out _);
+                        }
+                    }
+                }
+                else
+                {
+                    // Fall back to _cachedDevices only if a live check failed, excluding confirmed disconnected entries
+                    foreach (var kvp in _cachedDevices)
+                    {
+                        if (kvp.Key == currentTargetAddress) continue;
+                        if (!kvp.Value.IsConnected) continue;
+                        if (liveDisconnectedAddresses.Contains(kvp.Key)) continue;
+
+                        if (bleCheckSucceeded && _bleAddresses.ContainsKey(kvp.Key) && !livePairedBleAddresses.Contains(kvp.Key))
+                        {
+                            _cachedDevices.TryRemove(kvp.Key, out _);
+                            continue;
+                        }
+                        if (classicCheckSucceeded && !_bleAddresses.ContainsKey(kvp.Key) && !pairedClassicAddresses.Contains(kvp.Key))
+                        {
+                            _cachedDevices.TryRemove(kvp.Key, out _);
+                            continue;
+                        }
+
+                        if (IsPeripheralDeviceType(kvp.Value.Type))
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"CheckConnectedPeripheralsAsync: Active cached peripheral found: '{kvp.Value.Name}' ({kvp.Value.Type})");
+                            return (true, kvp.Value.Name, kvp.Value.Type);
+                        }
+                    }
                 }
             }
             catch (OperationCanceledException) { throw; }
@@ -1065,6 +1221,12 @@ namespace bluetooth_turnon.Services
 
         private void BleWatcher_Removed(DeviceWatcher sender, DeviceInformationUpdate args)
         {
+            ulong removedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args?.Id);
+            if (removedAddr != 0)
+            {
+                _cachedDevices.TryRemove(removedAddr, out _);
+                _bleAddresses.TryRemove(removedAddr, out _);
+            }
             if (!_bleEnumerationComplete) return;
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device disconnected/unpaired: {args.Id}");
             TriggerDeviceConnectionChangedDebounced();
@@ -1072,6 +1234,14 @@ namespace bluetooth_turnon.Services
 
         private void BleWatcher_Updated(DeviceWatcher sender, DeviceInformationUpdate args)
         {
+            if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            {
+                ulong updatedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args.Id);
+                if (updatedAddr != 0 && _cachedDevices.TryGetValue(updatedAddr, out var cached))
+                {
+                    _cachedDevices[updatedAddr] = (cached.Name, cached.Type, isConn);
+                }
+            }
             if (!_bleEnumerationComplete) return;
             if (!args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): IsConnected changed for {args.Id}");
@@ -1090,6 +1260,9 @@ namespace bluetooth_turnon.Services
                 _cachedPairedDevicesSnapshot = null;
                 _ongoingSnapshotTask = null;
             }
+            _radioService.RadioTurnedOff -= OnRadioTurnedOff;
+            _cachedDevices.Clear();
+            _bleAddresses.Clear();
             StopDeviceWatcher();
             lock (_watcherDebounceLock)
             {
