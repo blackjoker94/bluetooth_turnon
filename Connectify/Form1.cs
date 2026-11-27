@@ -21,8 +21,26 @@ namespace bluetooth_turnon
         private bool _refreshPending;
         private bool _forceRefreshPending;
         private int _refreshGeneration;
+        private sealed class CardFeedbackHold
+        {
+            public long Token { get; }
+            public string Text { get; }
+            public Color Color { get; }
+            public CancellationTokenSource HoldCts { get; }
+
+            public CardFeedbackHold(long token, string text, Color color, CancellationTokenSource holdCts)
+            {
+                Token = token;
+                Text = text;
+                Color = color;
+                HoldCts = holdCts;
+            }
+        }
+
         private readonly DevicePresenter _devicePresenter;
         private readonly Dictionary<ulong, DeviceCardView> _cardViews = new Dictionary<ulong, DeviceCardView>();
+        private readonly Dictionary<ulong, CardFeedbackHold> _cardFeedbackHolds = new Dictionary<ulong, CardFeedbackHold>();
+        private long _nextFeedbackHoldToken;
         private Label _emptyLabel;
         private readonly System.Threading.CancellationTokenSource _cts = new System.Threading.CancellationTokenSource();
 
@@ -718,6 +736,7 @@ namespace bluetooth_turnon
                     unchecked { ++_refreshGeneration; }
                     _refreshPending = false;
                     _forceRefreshPending = false;
+                    ClearCardFeedbackHolds();
                     SetUiState(AdapterUiState.Disabled);
                     if (!_isTogglingAdapter)
                     {
@@ -734,6 +753,7 @@ namespace bluetooth_turnon
                     unchecked { ++_refreshGeneration; }
                     _refreshPending = false;
                     _forceRefreshPending = false;
+                    ClearCardFeedbackHolds();
                     SetUiState(AdapterUiState.NoAdapter);
                     on_off.Enabled = false;
                     on_off.Checked = false;
@@ -794,6 +814,7 @@ namespace bluetooth_turnon
                 unchecked { ++_refreshGeneration; }
                 _refreshPending = false;
                 _forceRefreshPending = false;
+                ClearCardFeedbackHolds();
             }
 
             // Guard against rapid duplicate clicks and premature re-enabling by background state events
@@ -1202,6 +1223,11 @@ namespace bluetooth_turnon
                         inFlightText = ifText;
                         inFlightColor = ifColor;
                     }
+                    else if (_cardFeedbackHolds.TryGetValue(device.Address, out var hold) && !string.IsNullOrEmpty(hold.Text))
+                    {
+                        inFlightText = hold.Text;
+                        inFlightColor = hold.Color;
+                    }
 
                     string typeLabelText = GetDeviceTypeLabel(device.DeviceType);
                     Color typeLabelColor = device.IsConnected
@@ -1274,6 +1300,76 @@ namespace bluetooth_turnon
             panelDeviceList.HorizontalScroll.Visible = false;
         }
 
+        private void ClearCardFeedbackHolds()
+        {
+            if (_cardFeedbackHolds.Count == 0) return;
+
+            var holds = new List<CardFeedbackHold>(_cardFeedbackHolds.Values);
+            _cardFeedbackHolds.Clear();
+            foreach (var hold in holds)
+            {
+                try { hold.HoldCts?.Cancel(); } catch { }
+            }
+        }
+
+        private static bool TryGetPostOperationFeedback(
+            DeviceOperationResult result,
+            DeviceInfo device,
+            bool userIntentConnect,
+            out string feedbackText,
+            out Color feedbackColor,
+            out int holdMs)
+        {
+            Color errorColor = Color.FromArgb(230, 80, 80);
+            feedbackText = null;
+            feedbackColor = Color.Empty;
+            holdMs = 0;
+
+            if (result == null) return false;
+
+            switch (result.Status)
+            {
+                case DeviceOperationStatus.Failed:
+                    feedbackText = userIntentConnect ? "Failed (Try Reset BT)" : "Disconnect failed";
+                    feedbackColor = errorColor;
+                    holdMs = 1500;
+                    BluetoothManager.Log($"Connection failed for '{device.Name}'. If in range, user can trigger 'Reset Bluetooth' from tray.");
+                    return true;
+                case DeviceOperationStatus.AccessDenied:
+                    feedbackText = "Elevation required";
+                    feedbackColor = errorColor;
+                    holdMs = 1500;
+                    return true;
+                case DeviceOperationStatus.PeripheralInputProtected:
+                    feedbackText = "Input in use (Reset skipped)";
+                    feedbackColor = errorColor;
+                    holdMs = 1500;
+                    return true;
+                case DeviceOperationStatus.RadioOff:
+                    feedbackText = "Bluetooth is OFF";
+                    feedbackColor = errorColor;
+                    holdMs = 1500;
+                    return true;
+                case DeviceOperationStatus.TimedOut:
+                    feedbackText = "Timed out";
+                    feedbackColor = errorColor;
+                    holdMs = 1500;
+                    return true;
+                case DeviceOperationStatus.DeviceNotFound:
+                    feedbackText = "Device not found";
+                    feedbackColor = errorColor;
+                    holdMs = 1500;
+                    return true;
+                default:
+                    if (result.IsSuccess)
+                    {
+                        holdMs = 200;
+                        return true;
+                    }
+                    return false;
+            }
+        }
+
         private async void OnCardClick(DeviceCardView view)
         {
             if (this.IsDisposed || !this.IsHandleCreated || view == null || view.Card.IsDisposed)
@@ -1283,6 +1379,11 @@ namespace bluetooth_turnon
             if (device == null) return;
 
             ulong addr = device.Address;
+            if (_cardFeedbackHolds.ContainsKey(addr) || _devicePresenter.TryGetInFlightStatus(addr, out _, out _))
+            {
+                return;
+            }
+
             bool userIntentConnect = !device.IsConnected;
             BluetoothManager.Log($"User clicked device '{device.Name}' ({addr:X12}), requestedAction={(userIntentConnect ? "Connect" : "Disconnect")}");
 
@@ -1303,43 +1404,39 @@ namespace bluetooth_turnon
                 return;
             }
 
-            if (result.Status == DeviceOperationStatus.Failed)
+            bool holdCancelled = false;
+            if (!_cts.IsCancellationRequested &&
+                TryGetPostOperationFeedback(result, device, userIntentConnect, out string feedbackText, out Color feedbackColor, out int holdMs))
             {
-                UpdateOperationFeedback(addr, userIntentConnect ? "Failed (Try Reset BT)" : "Disconnect failed", Color.FromArgb(230, 80, 80), view.TypeLabel);
-                BluetoothManager.Log($"Connection failed for '{device.Name}'. If in range, user can trigger 'Reset Bluetooth' from tray.");
-                try { await Task.Delay(1500, _cts.Token); } catch { }
-            }
-            else if (result.Status == DeviceOperationStatus.AccessDenied)
-            {
-                UpdateOperationFeedback(addr, "Elevation required", Color.FromArgb(230, 80, 80), view.TypeLabel);
-                try { await Task.Delay(1500, _cts.Token); } catch { }
-            }
-            else if (result.Status == DeviceOperationStatus.PeripheralInputProtected)
-            {
-                UpdateOperationFeedback(addr, "Input in use (Reset skipped)", Color.FromArgb(230, 80, 80), view.TypeLabel);
-                try { await Task.Delay(1500, _cts.Token); } catch { }
-            }
-            else if (result.Status == DeviceOperationStatus.RadioOff)
-            {
-                UpdateOperationFeedback(addr, "Bluetooth is OFF", Color.FromArgb(230, 80, 80), view.TypeLabel);
-                try { await Task.Delay(1500, _cts.Token); } catch { }
-            }
-            else if (result.Status == DeviceOperationStatus.TimedOut)
-            {
-                UpdateOperationFeedback(addr, "Timed out", Color.FromArgb(230, 80, 80), view.TypeLabel);
-                try { await Task.Delay(1500, _cts.Token); } catch { }
-            }
-            else if (result.Status == DeviceOperationStatus.DeviceNotFound)
-            {
-                UpdateOperationFeedback(addr, "Device not found", Color.FromArgb(230, 80, 80), view.TypeLabel);
-                try { await Task.Delay(1500, _cts.Token); } catch { }
-            }
-            else if (result.IsSuccess)
-            {
-                try { await Task.Delay(200, _cts.Token); } catch { }
+                using (var holdCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                {
+                    long holdToken = ++_nextFeedbackHoldToken;
+                    _cardFeedbackHolds[addr] = new CardFeedbackHold(holdToken, feedbackText, feedbackColor, holdCts);
+
+                    if (!string.IsNullOrEmpty(feedbackText))
+                    {
+                        UpdateOperationFeedback(addr, feedbackText, feedbackColor, !view.TypeLabel.IsDisposed ? view.TypeLabel : null);
+                    }
+
+                    try
+                    {
+                        await Task.Delay(holdMs, holdCts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        holdCancelled = true;
+                    }
+                    finally
+                    {
+                        if (_cardFeedbackHolds.TryGetValue(addr, out var existingHold) && existingHold.Token == holdToken)
+                        {
+                            _cardFeedbackHolds.Remove(addr);
+                        }
+                    }
+                }
             }
 
-            if (!this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
+            if (!holdCancelled && !this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
             {
                 try
                 {
@@ -1472,6 +1569,7 @@ namespace bluetooth_turnon
             }
 
             _cts.Cancel();
+            ClearCardFeedbackHolds();
             _devicePresenter?.CancelAllOperations();
             _devicePresenter?.Dispose();
 
