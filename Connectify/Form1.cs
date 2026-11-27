@@ -386,11 +386,34 @@ namespace bluetooth_turnon
             Activate();
             BringToFront();
 
-            if (_needsRefreshOnRestore)
-            {
-                _needsRefreshOnRestore = false;
-                _ = RefreshDevicesIfIdleAsync(force: true);
-            }
+            TriggerPendingRestoreRefreshIfVisible();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            TriggerPendingRestoreRefreshIfVisible();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            TriggerPendingRestoreRefreshIfVisible();
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            TriggerPendingRestoreRefreshIfVisible();
+        }
+
+        private void TriggerPendingRestoreRefreshIfVisible()
+        {
+            if (!_needsRefreshOnRestore || !IsAppVisible || this.IsDisposed || !this.IsHandleCreated || _cts.IsCancellationRequested)
+                return;
+
+            _needsRefreshOnRestore = false;
+            _ = RefreshDevicesIfIdleAsync(force: true);
         }
 
         private const int WM_DEVICECHANGE = 0x0219;
@@ -883,6 +906,36 @@ namespace bluetooth_turnon
             await RefreshDevicesAsync(force);
         }
 
+        private struct UiThreadSwitch : System.Runtime.CompilerServices.INotifyCompletion
+        {
+            private readonly main _form;
+            public UiThreadSwitch(main form) => _form = form;
+            public UiThreadSwitch GetAwaiter() => this;
+            public bool IsCompleted => !_form.CheckInvokeRequired() || _form.IsDisposed || _form.Disposing || _form._cts.IsCancellationRequested;
+            public void OnCompleted(Action continuation)
+            {
+                if (_form.IsDisposed || _form.Disposing || _form._cts.IsCancellationRequested)
+                {
+                    continuation();
+                    return;
+                }
+                try
+                {
+                    if (_form.IsHandleCreated)
+                    {
+                        _form.BeginInvoke(new Action(continuation));
+                    }
+                    else
+                    {
+                        _form._syncContext.Post(_ => continuation(), null);
+                    }
+                }
+                catch (ObjectDisposedException) { continuation(); }
+                catch (InvalidOperationException) { continuation(); }
+            }
+            public void GetResult() { }
+        }
+
         /// <summary>
         /// Queries paired devices and rebuilds cards in a coalescing loop.
         /// THREAD SAFETY: Must ONLY be called on the UI thread to guard _isRefreshingDevices / _refreshPending.
@@ -922,34 +975,50 @@ namespace bluetooth_turnon
                     force = false; // Reset method parameter so subsequent coalesced passes only use _forceRefreshPending
                     _refreshPending = false;
                     _forceRefreshPending = false;
+                    IReadOnlyList<DeviceInfo> devices = null;
+                    Exception queryException = null;
                     try
                     {
-                        var devices = await _bluetoothManager.GetPairedDevicesAsync(_cts.Token);
-                        if (currentGen != _refreshGeneration)
-                        {
-                            // Stale pass superseded by newer refresh or adapter state change (Fix Issue #21);
-                            // continue to loop condition so any queued _refreshPending pass still runs.
-                            continue;
-                        }
-
-                        if (!this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
-                        {
-                            // If devices is null (e.g. suppressed during radio bounce), preserve existing cards (Fix Issue #6)
-                            if (devices != null)
-                            {
-                                BuildDeviceCards(devices, currentForce);
-                            }
-                        }
+                        devices = await _bluetoothManager.GetPairedDevicesAsync(_cts.Token);
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException oce)
                     {
-                        break;
+                        queryException = oce;
                     }
                     catch (Exception ex)
                     {
+                        queryException = ex;
+                    }
+
+                    await new UiThreadSwitch(this);
+
+                    if (queryException is OperationCanceledException || _cts.IsCancellationRequested || this.IsDisposed || this.Disposing)
+                    {
+                        break;
+                    }
+
+                    if (queryException != null)
+                    {
                         if (currentGen != _refreshGeneration) continue;
-                        BluetoothManager.Log($"RefreshDevicesAsync exception: {ex.Message}");
+                        BluetoothManager.Log($"RefreshDevicesAsync exception: {queryException.Message}");
                         // Fix Issue #22: Preserve existing cards rather than wiping the list on a transient query error
+                        continue;
+                    }
+
+                    if (currentGen != _refreshGeneration)
+                    {
+                        // Stale pass superseded by newer refresh or adapter state change (Fix Issue #21);
+                        // continue to loop condition so any queued _refreshPending pass still runs.
+                        continue;
+                    }
+
+                    if (!this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
+                    {
+                        // If devices is null (e.g. suppressed during radio bounce), preserve existing cards (Fix Issue #6)
+                        if (devices != null)
+                        {
+                            BuildDeviceCards(devices, currentForce);
+                        }
                     }
                 } while (_refreshPending && !_cts.IsCancellationRequested && !this.IsDisposed);
             }
