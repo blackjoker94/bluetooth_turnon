@@ -449,6 +449,30 @@ namespace bluetooth_turnon.Services
                     string addrHex = address.ToString("X12");
                     int? retriedBattery = QueryBatteryViaPnp(addrHex);
 
+                    if (retriedBattery == null && isClassicOnly && !ct.IsCancellationRequested && !_disposed)
+                    {
+                        int[] classicPnpRetryDelaysMs = { 1500, 2500 };
+                        foreach (int delayMs in classicPnpRetryDelaysMs)
+                        {
+                            await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                            ct.ThrowIfCancellationRequested();
+
+                            if (_isDeviceConnectedChecker != null)
+                            {
+                                bool? stillConnected = await _isDeviceConnectedChecker(address, ct).ConfigureAwait(false);
+                                if (stillConnected != true)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted during Classic PnP wait: '{deviceName}' ({address:X12}) is not connected.");
+                                    HandleDeviceDisconnected(address);
+                                    return;
+                                }
+                            }
+
+                            retriedBattery = QueryBatteryViaPnp(addrHex);
+                            if (retriedBattery != null) break;
+                        }
+                    }
+
                     bool pnpSucceeded = false;
                     lock (_batteryRetryLock)
                     {

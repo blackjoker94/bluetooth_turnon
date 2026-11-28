@@ -237,8 +237,7 @@ namespace bluetooth_turnon.Services
             {
                 if (cacheEntry.Outcome != BatteryQueryOutcome.Unsupported)
                 {
-                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Battery GATT: Skipped for '{name}' ({address:X12}) — device is Classic-only (no BLE pairing). Caching as Unsupported.");
-                    cacheEntry.RecordUnsupported(name, isClassicOnly: true);
+                    _batteryService.ScheduleDeferredBatteryQuery(address, name, isClassicOnly: true, immediate: false);
                 }
             }
             else if (cacheEntry.ShouldRetry())
@@ -263,13 +262,22 @@ namespace bluetooth_turnon.Services
 
                     DeviceInformationCollection bleCollection = null;
                     var pairedBleAddresses = new HashSet<ulong>();
+                    var winRtClassicConnected = new Dictionary<ulong, bool>();
                     try
                     {
                         string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
-                        bleCollection = await DeviceInformation.FindAllAsync(
+                        var bleTask = DeviceInformation.FindAllAsync(
                             bleSelector,
                             new string[] { "System.Devices.Aep.IsConnected" }
-                        ).AsTask(ct).ConfigureAwait(false);
+                        ).AsTask(ct);
+
+                        string classicSelector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
+                        var classicAepTask = DeviceInformation.FindAllAsync(
+                            classicSelector,
+                            new string[] { "System.Devices.Aep.IsConnected" }
+                        ).AsTask(ct);
+
+                        bleCollection = await bleTask.ConfigureAwait(false);
 
                         if (bleCollection != null)
                         {
@@ -280,6 +288,37 @@ namespace bluetooth_turnon.Services
                                 if (parsedAddr != 0)
                                     pairedBleAddresses.Add(parsedAddr);
                             }
+                        }
+
+                        try
+                        {
+                            using (var classicAepTimeoutCts = new CancellationTokenSource(1500))
+                            {
+                                var completedClassic = await Task.WhenAny(classicAepTask, Task.Delay(1500, classicAepTimeoutCts.Token)).ConfigureAwait(false);
+                                if (completedClassic == classicAepTask)
+                                {
+                                    classicAepTimeoutCts.Cancel();
+                                    var classicAepCollection = await classicAepTask.ConfigureAwait(false);
+                                    if (classicAepCollection != null)
+                                    {
+                                        foreach (var devInfo in classicAepCollection)
+                                        {
+                                            ulong classicAddr = TryExtractAddressFromClassicDeviceId(devInfo.Id);
+                                            if (classicAddr != 0 &&
+                                                devInfo.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var aepConnObj) &&
+                                                aepConnObj is bool aepConn)
+                                            {
+                                                winRtClassicConnected[classicAddr] = aepConn;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync Classic AEP check note: {ex.Message}");
                         }
                     }
                     catch (OperationCanceledException) { throw; }
@@ -311,7 +350,6 @@ namespace bluetooth_turnon.Services
                                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: device.Refresh() failed for '{device.DeviceName}': {ex.Message}");
                                     }
 
-                                    bool isConnected = device.Connected;
                                     ulong address = 0;
                                     try { address = device.DeviceAddress.ToUInt64(); } catch { }
                                     if (address == 0)
@@ -319,11 +357,6 @@ namespace bluetooth_turnon.Services
                                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"GetPairedDevicesAsync: Classic device '{device.DeviceName}' address was 0; skipping");
                                         continue;
                                     }
-
-                                    if (isConnected)
-                                        _classicConnectedAddresses[address] = 0;
-                                    else
-                                        _classicConnectedAddresses.TryRemove(address, out _);
 
                                     string name = string.IsNullOrWhiteSpace(device.DeviceName)
                                         ? "Unknown Device"
@@ -344,6 +377,22 @@ namespace bluetooth_turnon.Services
                                     {
                                         deviceType = DeviceClassifier.ClassifyByName(name);
                                     }
+
+                                    bool isConnected = device.Connected;
+                                    if (!isConnected && winRtClassicConnected.TryGetValue(address, out bool aepConnected) && aepConnected)
+                                    {
+                                        isConnected = true;
+                                    }
+                                    if (!isConnected && IsAudioDeviceCategory(codMajor, deviceType))
+                                    {
+                                        isConnected = ClassicAudioConnectionStrategy.GetBluetoothAudioEndpointState(address, name) ==
+                                                      ClassicAudioConnectionStrategy.BtAudioEndpointState.Active;
+                                    }
+
+                                    if (isConnected)
+                                        _classicConnectedAddresses[address] = 0;
+                                    else
+                                        _classicConnectedAddresses.TryRemove(address, out _);
 
                                     int? battery = null;
 
@@ -584,6 +633,16 @@ namespace bluetooth_turnon.Services
             }
         }
 
+        private static bool IsAudioDeviceCategory(int codMajor, BluetoothDeviceType deviceType)
+        {
+            return codMajor == 0x04 ||
+                   deviceType == BluetoothDeviceType.Earbuds ||
+                   deviceType == BluetoothDeviceType.Headphones ||
+                   deviceType == BluetoothDeviceType.Headset ||
+                   deviceType == BluetoothDeviceType.Speaker ||
+                   deviceType == BluetoothDeviceType.AudioDevice;
+        }
+
         public async Task<bool?> IsDeviceConnectedAsync(ulong address, CancellationToken ct = default)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"IsDeviceConnectedAsync called for {address:X12}");
@@ -609,6 +668,8 @@ namespace bluetooth_turnon.Services
                     try
                     {
                         bool isClassicPaired = false;
+                        string classicName = null;
+                        bool checkAudioEndpoint = false;
                         using (var client = new BluetoothClient())
                         {
                             var paired = client.PairedDevices;
@@ -616,8 +677,56 @@ namespace bluetooth_turnon.Services
                             if (device != null)
                             {
                                 isClassicPaired = true;
+                                classicName = device.DeviceName;
                                 device.Refresh();
                                 if (device.Connected) return true;
+
+                                int codMajor = 0;
+                                int codMinor = 0;
+                                try
+                                {
+                                    int cod = (int)device.ClassOfDevice.Value;
+                                    codMajor = (cod >> 8) & 0x1F;
+                                    codMinor = (cod >> 2) & 0x3F;
+                                }
+                                catch { }
+                                var devType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
+                                if (devType == BluetoothDeviceType.Unknown && !string.IsNullOrWhiteSpace(classicName))
+                                {
+                                    devType = DeviceClassifier.ClassifyByName(classicName);
+                                }
+                                checkAudioEndpoint = IsAudioDeviceCategory(codMajor, devType);
+                            }
+                        }
+
+                        if (checkAudioEndpoint &&
+                            ClassicAudioConnectionStrategy.GetBluetoothAudioEndpointState(address, classicName) ==
+                            ClassicAudioConnectionStrategy.BtAudioEndpointState.Active)
+                        {
+                            return true;
+                        }
+
+                        if (isClassicPaired)
+                        {
+                            BluetoothDevice winRtClassic = null;
+                            try
+                            {
+                                using (var lookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500)))
+                                using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, lookupCts.Token))
+                                {
+                                    winRtClassic = await BluetoothDevice.FromBluetoothAddressAsync(address)
+                                        .AsTask(linkedCts.Token).ConfigureAwait(false);
+                                }
+                                if (winRtClassic != null && winRtClassic.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                                {
+                                    return true;
+                                }
+                            }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                            catch { }
+                            finally
+                            {
+                                try { winRtClassic?.Dispose(); } catch { }
                             }
                         }
 

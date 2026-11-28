@@ -361,7 +361,21 @@ namespace bluetooth_turnon
             }
 
             // Wire events
-            _adapterStateChangedHandler = (s, e) => { if (!_disposed) AdapterStateChanged?.Invoke(this, e); };
+            _adapterStateChangedHandler = (s, e) =>
+            {
+                if (_disposed) return;
+                if (e?.IsEnabled == true && !_radioService.UserRequestedAdapterOff)
+                {
+                    _ = Task.Run(() =>
+                    {
+                        if (!_disposed && !_disposeCts.IsCancellationRequested)
+                        {
+                            ClassicAudioConnectionStrategy.RecoverPendingProfileRestores(_radioService);
+                        }
+                    });
+                }
+                AdapterStateChanged?.Invoke(this, e);
+            };
             _radioProgressHandler = (s, e) => { if (!_disposed) OperationProgressChanged?.Invoke(this, e); };
             _connProgressHandler = (s, e) => { if (!_disposed) OperationProgressChanged?.Invoke(this, e); };
             _deviceConnectionChangedHandler = (s, e) => { if (!_disposed) DeviceConnectionChanged?.Invoke(this, e); };
@@ -428,7 +442,7 @@ namespace bluetooth_turnon
                 await RadioService.CheckAndRecoverIncompleteBounceAsync(_radioService, token).ConfigureAwait(false);
                 if (token.IsCancellationRequested || _disposed) return;
 
-                await Task.Run(() => ClassicAudioConnectionStrategy.RecoverPendingProfileRestores(), token).ConfigureAwait(false);
+                await Task.Run(() => ClassicAudioConnectionStrategy.RecoverPendingProfileRestores(_radioService), token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

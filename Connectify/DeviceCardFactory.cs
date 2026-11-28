@@ -23,6 +23,7 @@ namespace bluetooth_turnon
         public Color BaseBgColor;
         public Color HoverBgColor;
         public bool IsHovered;
+        public bool HasBattery;
     }
 
     /// <summary>
@@ -50,7 +51,8 @@ namespace bluetooth_turnon
                 BoundDevice = boundDevice,
                 BaseBgColor = vm.BaseBgColor,
                 HoverBgColor = vm.HoverBgColor,
-                AccentColor = vm.AccentColor
+                AccentColor = vm.AccentColor,
+                HasBattery = vm.IsConnected && !string.IsNullOrEmpty(vm.BatteryText)
             };
 
             var card = new Panel
@@ -120,10 +122,11 @@ namespace bluetooth_turnon
                 ForeColor = vm.TypeLabelColor,
                 Font = typeFont,
                 AutoSize = false,
+                AutoEllipsis = true,
                 TextAlign = ContentAlignment.TopLeft,
                 BackColor = Color.Transparent,
                 Location = new Point(74, 38),
-                Size = new Size(batteryColX - 74 - 6, 20),
+                Size = new Size(GetTypeLabelWidth(cardWidth, batteryColX, vm.IsConnected && !string.IsNullOrEmpty(vm.BatteryText)), 20),
                 Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
@@ -222,6 +225,7 @@ namespace bluetooth_turnon
             view.BaseBgColor = vm.BaseBgColor;
             view.HoverBgColor = vm.HoverBgColor;
             view.AccentColor = vm.AccentColor;
+            view.HasBattery = vm.IsConnected && !string.IsNullOrEmpty(vm.BatteryText);
 
             if (view.Card.Location.Y != targetY || view.Card.Location.X != 0)
             {
@@ -239,6 +243,8 @@ namespace bluetooth_turnon
             // Type & In-flight status
             if (view.TypeLabel.Text != vm.TypeLabelText) view.TypeLabel.Text = vm.TypeLabelText;
             if (view.TypeLabel.ForeColor != vm.TypeLabelColor) view.TypeLabel.ForeColor = vm.TypeLabelColor;
+            int expectedTypeWidth = GetTypeLabelWidth(cardWidth, batteryColX, view.HasBattery);
+            if (view.TypeLabel.Width != expectedTypeWidth) view.TypeLabel.Width = expectedTypeWidth;
 
             // Battery
             string expectedBatteryText = vm.IsConnected ? vm.BatteryText : "";
@@ -260,6 +266,13 @@ namespace bluetooth_turnon
             }
         }
 
+        private static int GetTypeLabelWidth(int cardWidth, int batteryColX, bool hasVisibleBattery)
+        {
+            return hasVisibleBattery
+                ? Math.Max(40, batteryColX - 74 - 6)
+                : Math.Max(40, cardWidth - 74 - 12);
+        }
+
         public static void ResizeCardView(
             DeviceCardView view,
             int cardWidth,
@@ -272,9 +285,14 @@ namespace bluetooth_turnon
             {
                 view.Card.Size = new Size(cardWidth, cardHeight);
                 view.NameLabel.Width = batteryColX - 74 - 6;
-                view.TypeLabel.Width = batteryColX - 74 - 6;
                 view.BatteryBox.Location = new Point(batteryColX, (cardHeight - 28) / 2);
                 view.BatteryLabel.Location = new Point(batteryColX + 32, (cardHeight - 20) / 2);
+            }
+
+            int targetTypeWidth = GetTypeLabelWidth(cardWidth, batteryColX, view.HasBattery);
+            if (view.TypeLabel.Width != targetTypeWidth)
+            {
+                view.TypeLabel.Width = targetTypeWidth;
             }
         }
 

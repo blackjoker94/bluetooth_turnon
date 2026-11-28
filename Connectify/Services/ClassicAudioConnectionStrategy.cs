@@ -22,9 +22,18 @@ namespace bluetooth_turnon.Services
         private const uint KSPROPERTY_ONESHOT_RECONNECT = 0;
         private const uint KSPROPERTY_ONESHOT_DISCONNECT = 1;
         private const int EDataFlow_eAll = 2;
+        private const uint DEVICE_STATE_ACTIVE = 0x00000001;
+        private const uint DEVICE_STATE_UNPLUGGED = 0x00000008;
         private const uint DEVICE_STATEMASK_ALL = 0x0000000F;
         private const uint STGM_READ = 0x00000000;
         private const uint CLSCTX_ALL = 23;
+
+        internal enum BtAudioEndpointState
+        {
+            NoConnectableEndpoints = 0,
+            UnpluggedOnly = 1,
+            Active = 2
+        }
 
         #region Core Audio Watchdog & Circuit Breaker Settings
         public static int CoreAudioWatchdogTimeoutMs = 5000;
@@ -131,7 +140,74 @@ namespace bluetooth_turnon.Services
             catch { }
         }
 
-        public static void RecoverPendingProfileRestores()
+        private static bool IsRadioCurrentlyOn(IRadioService radioService)
+        {
+            if (radioService != null)
+            {
+                if (radioService.UserRequestedAdapterOff) return false;
+                var radio = radioService.BluetoothRadio;
+                if (radio != null && radio.State != RadioState.Unknown)
+                {
+                    return radio.State == RadioState.On;
+                }
+            }
+
+            try
+            {
+                var primary = BluetoothRadio.Default;
+                return primary != null && primary.Mode != RadioMode.PowerOff;
+            }
+            catch
+            {
+                return radioService != null && !radioService.UserRequestedAdapterOff;
+            }
+        }
+
+        private static bool TryVerifyAndRestoreProfile(
+            BluetoothDeviceInfo device,
+            ulong address,
+            Guid profile,
+            string deviceName,
+            IRadioService radioService)
+        {
+            if (device == null) return false;
+
+            if (!IsRadioCurrentlyOn(radioService))
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  SetServiceState({profile}, true) skipped while Bluetooth radio is OFF (keeping pending restore marker for '{deviceName}').");
+                return false;
+            }
+
+            try
+            {
+                device.SetServiceState(profile, true);
+                if (!IsRadioCurrentlyOn(radioService))
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  Bluetooth radio turned OFF during SetServiceState({profile}, true) restore (keeping pending restore marker for '{deviceName}').");
+                    return false;
+                }
+
+                try { device.Refresh(); } catch { }
+                var installed = device.InstalledServices;
+                bool isEnabled = installed != null && installed.Contains(profile);
+                if (isEnabled)
+                {
+                    ClearPendingProfileRestore(address, profile);
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) restored and verified for '{deviceName}'");
+                    return true;
+                }
+
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  SetServiceState({profile}, true) completed for '{deviceName}', but profile is not yet in InstalledServices (keeping pending restore marker).");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  SetServiceState({profile}, true) cleanup note (keeping pending restore marker): {ex.Message}");
+                return false;
+            }
+        }
+
+        public static void RecoverPendingProfileRestores(IRadioService radioService = null, ulong? filterAddress = null)
         {
             try
             {
@@ -141,7 +217,13 @@ namespace bluetooth_turnon.Services
                     string[] names = key.GetValueNames();
                     if (names == null || names.Length == 0) return;
 
-                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Startup: Found {names.Length} pending profile restore marker(s) from previous abnormal shutdown.");
+                    if (!IsRadioCurrentlyOn(radioService))
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"RecoverPendingProfileRestores: {names.Length} marker(s) waiting for Bluetooth radio ON.");
+                        return;
+                    }
+
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"Recovery: Checking {names.Length} pending profile restore marker(s)...");
                     using (var client = new BluetoothClient())
                     {
                         var paired = client.PairedDevices;
@@ -155,12 +237,40 @@ namespace bluetooth_turnon.Services
                                     ulong.TryParse(parts[0], System.Globalization.NumberStyles.HexNumber, null, out ulong addr) &&
                                     Guid.TryParse(parts[1], out Guid profile))
                                 {
+                                    if (filterAddress.HasValue && addr != filterAddress.Value)
+                                    {
+                                        continue;
+                                    }
+
                                     var dev = paired?.FirstOrDefault(d => d.DeviceAddress.ToUInt64() == addr);
                                     if (dev != null)
                                     {
-                                        dev.SetServiceState(profile, true);
-                                        shouldDelete = true;
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Startup recovery: Restored service {profile} on device '{dev.DeviceName}' ({addr:X12})");
+                                        if (!IsRadioCurrentlyOn(radioService))
+                                        {
+                                            break;
+                                        }
+
+                                        try { dev.Refresh(); } catch { }
+                                        var installedBefore = dev.InstalledServices;
+                                        if (installedBefore != null && installedBefore.Contains(profile))
+                                        {
+                                            shouldDelete = true;
+                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Recovery: service {profile} already active on '{dev.DeviceName}' ({addr:X12}).");
+                                        }
+                                        else
+                                        {
+                                            dev.SetServiceState(profile, true);
+                                            if (IsRadioCurrentlyOn(radioService))
+                                            {
+                                                try { dev.Refresh(); } catch { }
+                                                var installedAfter = dev.InstalledServices;
+                                                if (installedAfter != null && installedAfter.Contains(profile))
+                                                {
+                                                    shouldDelete = true;
+                                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Recovery: Restored service {profile} on device '{dev.DeviceName}' ({addr:X12})");
+                                                }
+                                            }
+                                        }
                                     }
                                     else
                                     {
@@ -174,7 +284,7 @@ namespace bluetooth_turnon.Services
                             }
                             catch (Exception ex)
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  Startup recovery exception for {name}: {ex.Message}");
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  Recovery exception for {name}: {ex.Message}");
                             }
                             finally
                             {
@@ -199,7 +309,7 @@ namespace bluetooth_turnon.Services
             try
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Waking baseband link for {address:X12} via WinRT uncached RFCOMM discovery...");
-                using (var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+                using (var timeoutCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(4500)))
                 using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token))
                 {
                     winRtDevice = await BluetoothDevice.FromBluetoothAddressAsync(address)
@@ -232,7 +342,7 @@ namespace bluetooth_turnon.Services
             }
             catch (OperationCanceledException)
             {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "  WinRT baseband link wake timed out (2s) or was cancelled; proceeding with connection.");
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "  WinRT baseband link wake timed out (4.5s) or was cancelled; proceeding with connection.");
             }
             catch (Exception ex)
             {
@@ -294,6 +404,321 @@ namespace bluetooth_turnon.Services
             return null;
         }
 
+        private static bool TryMatchBluetoothAudioEndpoint(
+            IMMDevice endpoint,
+            string addrHex12,
+            string deviceName,
+            out string endpointId,
+            out bool matchedByAddress,
+            out bool matchedByName)
+        {
+            endpointId = null;
+            matchedByAddress = false;
+            matchedByName = false;
+
+            if (endpoint.GetId(out endpointId) == 0 && !string.IsNullOrEmpty(endpointId))
+            {
+                string idUpper = endpointId.ToUpperInvariant();
+                if (idUpper.Contains(addrHex12))
+                {
+                    matchedByAddress = true;
+                }
+            }
+
+            IPropertyStore propStore = null;
+            try
+            {
+                if (endpoint.OpenPropertyStore(STGM_READ, out propStore) == 0 && propStore != null)
+                {
+                    var keyBtAddr = new PROPERTYKEY(new Guid("2BD67D8B-8BEB-48D5-87E0-6CDA3428040A"), 1);
+                    PROPVARIANT pv;
+                    if (propStore.GetValue(ref keyBtAddr, out pv) == 0)
+                    {
+                        try
+                        {
+                            if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero)
+                            {
+                                string btAddrProp = Marshal.PtrToStringUni(pv.pwszVal);
+                                if (!string.IsNullOrEmpty(btAddrProp))
+                                {
+                                    string clean = btAddrProp.Replace(":", "").Replace("-", "").ToUpperInvariant();
+                                    if (clean.Contains(addrHex12))
+                                    {
+                                        matchedByAddress = true;
+                                    }
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            NativeMethods.PropVariantClear(ref pv);
+                        }
+                    }
+
+                    if (!matchedByAddress && !string.IsNullOrWhiteSpace(deviceName))
+                    {
+                        var keyFriendlyName = new PROPERTYKEY(new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), 14);
+                        if (propStore.GetValue(ref keyFriendlyName, out pv) == 0)
+                        {
+                            try
+                            {
+                                if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero)
+                                {
+                                    string fn = Marshal.PtrToStringUni(pv.pwszVal);
+                                    if (!string.IsNullOrEmpty(fn))
+                                    {
+                                        if (string.Equals(fn, deviceName, StringComparison.OrdinalIgnoreCase) ||
+                                            fn.IndexOf($"({deviceName}", StringComparison.OrdinalIgnoreCase) >= 0)
+                                        {
+                                            matchedByName = true;
+                                        }
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                NativeMethods.PropVariantClear(ref pv);
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (propStore != null) Marshal.ReleaseComObject(propStore);
+            }
+
+            return matchedByAddress || matchedByName;
+        }
+
+        private static bool InspectBluetoothAudioAdapter(
+            IMMDevice endpoint,
+            string endpointId,
+            string addrHex12,
+            bool logDiagnostics,
+            Action<IPart, string> onBluetoothAdapter)
+        {
+            Guid iidTopology = typeof(IDeviceTopology).GUID;
+            object topologyObj = null;
+            int hrTopology = endpoint.Activate(ref iidTopology, CLSCTX_ALL, IntPtr.Zero, out topologyObj);
+            if (logDiagnostics)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpoint.Activate(IDeviceTopology) returned hr=0x{hrTopology:X8}");
+            }
+            if (hrTopology != 0 || topologyObj == null)
+            {
+                return false;
+            }
+
+            IDeviceTopology endpointTopology = topologyObj as IDeviceTopology;
+            if (endpointTopology == null)
+            {
+                Marshal.ReleaseComObject(topologyObj);
+                return false;
+            }
+
+            try
+            {
+                uint connectorCount = 0;
+                int hrConnCount = endpointTopology.GetConnectorCount(out connectorCount);
+                if (logDiagnostics)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpointTopology.GetConnectorCount returned hr=0x{hrConnCount:X8}, count={connectorCount}");
+                }
+                if (hrConnCount != 0 || connectorCount == 0)
+                {
+                    if (logDiagnostics)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' has 0 connectors; skipping.");
+                    }
+                    return false;
+                }
+
+                object endpointConnectorObj = null;
+                int hrGetConn = endpointTopology.GetConnector(0, out endpointConnectorObj);
+                if (logDiagnostics)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpointTopology.GetConnector(0) returned hr=0x{hrGetConn:X8}");
+                }
+                if (hrGetConn != 0 || endpointConnectorObj == null)
+                {
+                    if (logDiagnostics)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' GetConnector(0) failed; skipping.");
+                    }
+                    return false;
+                }
+
+                try
+                {
+                    IConnector endpointConnector = AsConnector(endpointConnectorObj);
+                    if (endpointConnector == null)
+                    {
+                        if (logDiagnostics)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' connector 0 does not implement IConnector; skipping.");
+                        }
+                        return false;
+                    }
+
+                    object adapterConnectorObj = null;
+                    int hrGetConnectedTo = endpointConnector.GetConnectedTo(out adapterConnectorObj);
+                    if (logDiagnostics)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpointConnector.GetConnectedTo returned hr=0x{hrGetConnectedTo:X8}");
+                    }
+                    if (hrGetConnectedTo != 0 || adapterConnectorObj == null)
+                    {
+                        if (logDiagnostics)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' connector is not connected to an adapter; skipping.");
+                        }
+                        return false;
+                    }
+
+                    try
+                    {
+                        IPart adapterPart = AsPart(adapterConnectorObj);
+                        if (adapterPart == null)
+                        {
+                            if (logDiagnostics)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "  CoreAudio: Connected adapter object does not implement IPart; skipping.");
+                            }
+                            return false;
+                        }
+
+                        IDeviceTopology adapterTopology = null;
+                        int hrAdapterTopo = adapterPart.GetTopologyObject(out adapterTopology);
+                        if (logDiagnostics)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterPart.GetTopologyObject returned hr=0x{hrAdapterTopo:X8}");
+                        }
+                        if (hrAdapterTopo != 0 || adapterTopology == null)
+                        {
+                            if (logDiagnostics)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "  CoreAudio: GetTopologyObject failed on adapter part; skipping.");
+                            }
+                            return false;
+                        }
+
+                        try
+                        {
+                            string adapterDeviceId = null;
+                            int hrDeviceId = adapterTopology.GetDeviceId(out adapterDeviceId);
+                            if (logDiagnostics)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterTopology.GetDeviceId returned hr=0x{hrDeviceId:X8}, adapterDeviceId='{adapterDeviceId}'");
+                            }
+                            if (hrDeviceId != 0 || string.IsNullOrEmpty(adapterDeviceId))
+                            {
+                                return false;
+                            }
+
+                            bool isBtAdapter = adapterDeviceId.IndexOf(addrHex12, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                               adapterDeviceId.IndexOf("BTH", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                               adapterDeviceId.IndexOf("BLUETOOTH", StringComparison.OrdinalIgnoreCase) >= 0;
+                            if (!isBtAdapter)
+                            {
+                                if (logDiagnostics)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Skipping non-Bluetooth adapter '{adapterDeviceId}' for endpoint '{endpointId}'");
+                                }
+                                return false;
+                            }
+
+                            onBluetoothAdapter?.Invoke(adapterPart, adapterDeviceId);
+                            return true;
+                        }
+                        finally
+                        {
+                            if (adapterTopology != null) Marshal.ReleaseComObject(adapterTopology);
+                        }
+                    }
+                    finally
+                    {
+                        if (adapterConnectorObj != null) Marshal.ReleaseComObject(adapterConnectorObj);
+                    }
+                }
+                finally
+                {
+                    if (endpointConnectorObj != null) Marshal.ReleaseComObject(endpointConnectorObj);
+                }
+            }
+            finally
+            {
+                if (endpointTopology != null) Marshal.ReleaseComObject(endpointTopology);
+            }
+        }
+
+        internal static BtAudioEndpointState GetBluetoothAudioEndpointState(ulong address, string deviceName)
+        {
+            if (address == 0) return BtAudioEndpointState.NoConnectableEndpoints;
+
+            IMMDeviceEnumerator enumerator = null;
+            IMMDeviceCollection collection = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (enumerator == null) return BtAudioEndpointState.NoConnectableEndpoints;
+
+                int hr = enumerator.EnumAudioEndpoints(EDataFlow_eAll, DEVICE_STATEMASK_ALL, out collection);
+                if (hr != 0 || collection == null) return BtAudioEndpointState.NoConnectableEndpoints;
+
+                uint count = 0;
+                collection.GetCount(out count);
+                string addrHex12 = address.ToString("X12").ToUpperInvariant();
+                bool hasUnplugged = false;
+
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice endpoint = null;
+                    try
+                    {
+                        if (collection.Item(i, out endpoint) != 0 || endpoint == null) continue;
+
+                        if (!TryMatchBluetoothAudioEndpoint(endpoint, addrHex12, deviceName, out string endpointId, out bool matchedByAddress, out _))
+                        {
+                            continue;
+                        }
+
+                        uint state = 0;
+                        if (endpoint.GetState(out state) != 0) continue;
+                        if (state != DEVICE_STATE_ACTIVE && state != DEVICE_STATE_UNPLUGGED) continue;
+
+                        bool isBt = matchedByAddress || InspectBluetoothAudioAdapter(endpoint, endpointId, addrHex12, logDiagnostics: false, onBluetoothAdapter: null);
+                        if (!isBt) continue;
+
+                        if (state == DEVICE_STATE_ACTIVE)
+                        {
+                            return BtAudioEndpointState.Active;
+                        }
+
+                        hasUnplugged = true;
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        if (endpoint != null) Marshal.ReleaseComObject(endpoint);
+                    }
+                }
+
+                return hasUnplugged ? BtAudioEndpointState.UnpluggedOnly : BtAudioEndpointState.NoConnectableEndpoints;
+            }
+            catch
+            {
+                return BtAudioEndpointState.NoConnectableEndpoints;
+            }
+            finally
+            {
+                if (collection != null) { try { Marshal.ReleaseComObject(collection); } catch { } }
+                if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch { } }
+            }
+        }
+
         public static bool TrySendCoreAudioBtCommand(ulong address, string deviceName, bool connect)
         {
             if (address == 0) return false;
@@ -325,7 +750,7 @@ namespace bluetooth_turnon.Services
 
                 string addrHex12 = address.ToString("X12").ToUpperInvariant();
                 bool anyTriggered = false;
-                var triggeredAdapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var attemptedAdapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 for (uint i = 0; i < count; i++)
                 {
@@ -341,186 +766,50 @@ namespace bluetooth_turnon.Services
                         int hrItem = collection.Item(i, out endpoint);
                         if (hrItem != 0 || endpoint == null) continue;
 
-                        bool matchedByAddress = false;
-                        bool matchedByName = false;
-
-                        string endpointId;
-                        if (endpoint.GetId(out endpointId) == 0 && !string.IsNullOrEmpty(endpointId))
+                        if (!TryMatchBluetoothAudioEndpoint(endpoint, addrHex12, deviceName, out string endpointId, out bool matchedByAddress, out bool matchedByName))
                         {
-                            string idUpper = endpointId.ToUpperInvariant();
-                            if (idUpper.Contains(addrHex12))
-                            {
-                                matchedByAddress = true;
-                            }
+                            continue;
                         }
-
-                        IPropertyStore propStore = null;
-                        try
-                        {
-                            if (endpoint.OpenPropertyStore(STGM_READ, out propStore) == 0 && propStore != null)
-                            {
-                                var keyBtAddr = new PROPERTYKEY(new Guid("2BD67D8B-8BEB-48D5-87E0-6CDA3428040A"), 1);
-                                PROPVARIANT pv;
-                                if (propStore.GetValue(ref keyBtAddr, out pv) == 0)
-                                {
-                                    try
-                                    {
-                                        if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero)
-                                        {
-                                            string btAddrProp = Marshal.PtrToStringUni(pv.pwszVal);
-                                            if (!string.IsNullOrEmpty(btAddrProp))
-                                            {
-                                                string clean = btAddrProp.Replace(":", "").Replace("-", "").ToUpperInvariant();
-                                                if (clean.Contains(addrHex12))
-                                                {
-                                                    matchedByAddress = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    finally
-                                    {
-                                        NativeMethods.PropVariantClear(ref pv);
-                                    }
-                                }
-
-                                if (!matchedByAddress && !string.IsNullOrWhiteSpace(deviceName))
-                                {
-                                    var keyFriendlyName = new PROPERTYKEY(new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), 14);
-                                    if (propStore.GetValue(ref keyFriendlyName, out pv) == 0)
-                                    {
-                                        try
-                                        {
-                                            if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero)
-                                            {
-                                                string fn = Marshal.PtrToStringUni(pv.pwszVal);
-                                                if (!string.IsNullOrEmpty(fn))
-                                                {
-                                                    if (string.Equals(fn, deviceName, StringComparison.OrdinalIgnoreCase) ||
-                                                        fn.IndexOf($"({deviceName}", StringComparison.OrdinalIgnoreCase) >= 0)
-                                                    {
-                                                        matchedByName = true;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        finally
-                                        {
-                                            NativeMethods.PropVariantClear(ref pv);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        finally
-                        {
-                            if (propStore != null) Marshal.ReleaseComObject(propStore);
-                        }
-
-                        if (!matchedByAddress && !matchedByName) continue;
 
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  CoreAudio: Endpoint matched: '{endpointId}' (byAddress={matchedByAddress}, byName={matchedByName})");
 
-                        Guid iidTopology = typeof(IDeviceTopology).GUID;
-                        object topologyObj = null;
-                        int hrTopology = endpoint.Activate(ref iidTopology, CLSCTX_ALL, IntPtr.Zero, out topologyObj);
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpoint.Activate(IDeviceTopology) returned hr=0x{hrTopology:X8}");
-                        if (hrTopology != 0 || topologyObj == null)
-                            continue;
-
-                        IDeviceTopology endpointTopology = topologyObj as IDeviceTopology;
-                        if (endpointTopology == null)
+                        InspectBluetoothAudioAdapter(endpoint, endpointId, addrHex12, logDiagnostics: true, (adapterPart, adapterDeviceId) =>
                         {
-                            Marshal.ReleaseComObject(topologyObj);
-                            continue;
-                        }
-
-                        try
-                        {
-                            uint connectorCount = 0;
-                            int hrConnCount = endpointTopology.GetConnectorCount(out connectorCount);
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpointTopology.GetConnectorCount returned hr=0x{hrConnCount:X8}, count={connectorCount}");
-                            if (hrConnCount != 0 || connectorCount == 0)
+                            if (!attemptedAdapters.Add(adapterDeviceId))
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' has 0 connectors; skipping.");
-                                continue;
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Skipping already attempted adapter '{adapterDeviceId}' for endpoint '{endpointId}'");
+                                return;
                             }
 
-                            object endpointConnectorObj = null;
-                            int hrGetConn = endpointTopology.GetConnector(0, out endpointConnectorObj);
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpointTopology.GetConnector(0) returned hr=0x{hrGetConn:X8}");
-                            if (hrGetConn != 0 || endpointConnectorObj == null)
+                            Guid iidKsControl = typeof(IKsControl).GUID;
+                            object ksControlObj = null;
+                            IKsControl ksControl = null;
+
+                            int hrPartActivate = adapterPart.Activate(CLSCTX_ALL, ref iidKsControl, out ksControlObj);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterPart.Activate(IKsControl) returned hr=0x{hrPartActivate:X8}");
+                            if (hrPartActivate == 0 && ksControlObj != null)
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' GetConnector(0) failed; skipping.");
-                                continue;
+                                ksControl = ksControlObj as IKsControl;
+                                if (ksControl == null)
+                                {
+                                    Marshal.ReleaseComObject(ksControlObj);
+                                    ksControlObj = null;
+                                }
                             }
 
+                            IMMDevice adapterDevice = null;
                             try
                             {
-                                IConnector endpointConnector = AsConnector(endpointConnectorObj);
-                                if (endpointConnector == null)
+                                if (ksControl == null)
                                 {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' connector 0 does not implement IConnector; skipping.");
-                                    continue;
-                                }
-
-                                object adapterConnectorObj = null;
-                                int hrGetConnectedTo = endpointConnector.GetConnectedTo(out adapterConnectorObj);
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: endpointConnector.GetConnectedTo returned hr=0x{hrGetConnectedTo:X8}");
-                                if (hrGetConnectedTo != 0 || adapterConnectorObj == null)
-                                {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Endpoint '{endpointId}' connector is not connected to an adapter; skipping.");
-                                    continue;
-                                }
-
-                                try
-                                {
-                                    IPart adapterPart = AsPart(adapterConnectorObj);
-                                    if (adapterPart == null)
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Attempting optional GetDevice('{adapterDeviceId}')...");
+                                    int hrGetDevice = enumerator.GetDevice(adapterDeviceId, out adapterDevice);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: enumerator.GetDevice('{adapterDeviceId}') returned hr=0x{hrGetDevice:X8}");
+                                    if (hrGetDevice == 0 && adapterDevice != null)
                                     {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "  CoreAudio: Connected adapter object does not implement IPart; skipping.");
-                                        continue;
-                                    }
-
-                                    IDeviceTopology adapterTopology = null;
-                                    int hrAdapterTopo = adapterPart.GetTopologyObject(out adapterTopology);
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterPart.GetTopologyObject returned hr=0x{hrAdapterTopo:X8}");
-                                    if (hrAdapterTopo != 0 || adapterTopology == null)
-                                    {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "  CoreAudio: GetTopologyObject failed on adapter part; skipping.");
-                                        continue;
-                                    }
-
-                                    try
-                                    {
-                                        string adapterDeviceId = null;
-                                        int hrDeviceId = adapterTopology.GetDeviceId(out adapterDeviceId);
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterTopology.GetDeviceId returned hr=0x{hrDeviceId:X8}, adapterDeviceId='{adapterDeviceId}'");
-                                        if (hrDeviceId != 0 || string.IsNullOrEmpty(adapterDeviceId))
-                                            continue;
-
-                                        bool isBtAdapter = adapterDeviceId.IndexOf(addrHex12, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                                           adapterDeviceId.IndexOf("BTH", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                                           adapterDeviceId.IndexOf("BLUETOOTH", StringComparison.OrdinalIgnoreCase) >= 0;
-                                        if (!isBtAdapter)
-                                        {
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Skipping non-Bluetooth adapter '{adapterDeviceId}' for endpoint '{endpointId}'");
-                                            continue;
-                                        }
-
-                                        if (triggeredAdapters.Contains(adapterDeviceId))
-                                        {
-                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Skipping already triggered adapter '{adapterDeviceId}' for endpoint '{endpointId}'");
-                                            continue;
-                                        }
-
-                                        Guid iidKsControl = typeof(IKsControl).GUID;
-                                        object ksControlObj = null;
-                                        IKsControl ksControl = null;
-
-                                        int hrPartActivate = adapterPart.Activate(CLSCTX_ALL, ref iidKsControl, out ksControlObj);
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterPart.Activate(IKsControl) returned hr=0x{hrPartActivate:X8}");
-                                        if (hrPartActivate == 0 && ksControlObj != null)
+                                        int hrDeviceActivate = adapterDevice.Activate(ref iidKsControl, CLSCTX_ALL, IntPtr.Zero, out ksControlObj);
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterDevice.Activate(IKsControl) returned hr=0x{hrDeviceActivate:X8}");
+                                        if (hrDeviceActivate == 0 && ksControlObj != null)
                                         {
                                             ksControl = ksControlObj as IKsControl;
                                             if (ksControl == null)
@@ -529,67 +818,25 @@ namespace bluetooth_turnon.Services
                                                 ksControlObj = null;
                                             }
                                         }
-
-                                        IMMDevice adapterDevice = null;
-                                        try
-                                        {
-                                            if (ksControl == null)
-                                            {
-                                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Attempting optional GetDevice('{adapterDeviceId}')...");
-                                                int hrGetDevice = enumerator.GetDevice(adapterDeviceId, out adapterDevice);
-                                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: enumerator.GetDevice('{adapterDeviceId}') returned hr=0x{hrGetDevice:X8}");
-                                                if (hrGetDevice == 0 && adapterDevice != null)
-                                                {
-                                                    int hrDeviceActivate = adapterDevice.Activate(ref iidKsControl, CLSCTX_ALL, IntPtr.Zero, out ksControlObj);
-                                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: adapterDevice.Activate(IKsControl) returned hr=0x{hrDeviceActivate:X8}");
-                                                    if (hrDeviceActivate == 0 && ksControlObj != null)
-                                                    {
-                                                        ksControl = ksControlObj as IKsControl;
-                                                        if (ksControl == null)
-                                                        {
-                                                            Marshal.ReleaseComObject(ksControlObj);
-                                                            ksControlObj = null;
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            if (ksControl != null)
-                                            {
-                                                if (ExecuteKsPropertyWithWatchdog(ksControl, connect, adapterDeviceId))
-                                                {
-                                                    anyTriggered = true;
-                                                    triggeredAdapters.Add(adapterDeviceId);
-                                                }
-                                            }
-                                        }
-                                        finally
-                                        {
-                                            if (adapterDevice != null)
-                                            {
-                                                try { Marshal.ReleaseComObject(adapterDevice); } catch { }
-                                            }
-                                        }
-                                    }
-                                    finally
-                                    {
-                                        if (adapterTopology != null) Marshal.ReleaseComObject(adapterTopology);
                                     }
                                 }
-                                finally
+
+                                if (ksControl != null)
                                 {
-                                    if (adapterConnectorObj != null) Marshal.ReleaseComObject(adapterConnectorObj);
+                                    if (ExecuteKsPropertyWithWatchdog(ksControl, connect, adapterDeviceId))
+                                    {
+                                        anyTriggered = true;
+                                    }
                                 }
                             }
                             finally
                             {
-                                if (endpointConnectorObj != null) Marshal.ReleaseComObject(endpointConnectorObj);
+                                if (adapterDevice != null)
+                                {
+                                    try { Marshal.ReleaseComObject(adapterDevice); } catch { }
+                                }
                             }
-                        }
-                        finally
-                        {
-                            if (endpointTopology != null) Marshal.ReleaseComObject(endpointTopology);
-                        }
+                        });
                     }
                     catch (Exception ex)
                     {
@@ -723,30 +970,6 @@ namespace bluetooth_turnon.Services
             }
         }
 
-        private async Task<bool> CheckIsBleSupportedAsync(ulong address)
-        {
-            if (_batteryService != null && _batteryService.BatteryCache.TryGetValue(address, out var entry))
-            {
-                if (entry.IsClassicOnly) return false;
-            }
-
-            try
-            {
-                string selector = BluetoothLEDevice.GetDeviceSelectorFromBluetoothAddress(address);
-                var devices = await Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(selector).AsTask().ConfigureAwait(false);
-                if (devices != null && devices.Count > 0)
-                {
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"CheckIsBleSupportedAsync({address:X12}) exception: {ex.Message}");
-            }
-
-            return false;
-        }
-
         private static BluetoothDeviceInfo FindPairedClassicDevice(ulong address)
         {
             using (var client = new BluetoothClient())
@@ -755,15 +978,99 @@ namespace bluetooth_turnon.Services
             }
         }
 
+        private static bool IsAudioConnectionEstablished(
+            BluetoothDeviceInfo device,
+            ulong address,
+            string targetDeviceName,
+            out BtAudioEndpointState audioState)
+        {
+            device.Refresh();
+            audioState = GetBluetoothAudioEndpointState(address, targetDeviceName);
+            if (audioState == BtAudioEndpointState.Active)
+            {
+                return true;
+            }
+            return device.Connected && audioState != BtAudioEndpointState.UnpluggedOnly;
+        }
+
+        private async Task<bool> CycleSingleProfileAndVerifyAsync(
+            BluetoothDeviceInfo device,
+            ulong address,
+            string targetDeviceName,
+            Guid profile,
+            CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested || !IsRadioCurrentlyOn(_radioService))
+            {
+                return false;
+            }
+
+            bool disabledProfile = false;
+            try
+            {
+                try
+                {
+                    RecordPendingProfileRestore(address, profile);
+                    device.SetServiceState(profile, false);
+                    disabledProfile = true;
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) succeeded for '{targetDeviceName}'");
+                }
+                catch (Exception ex)
+                {
+                    ClearPendingProfileRestore(address, profile);
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) note: {ex.Message}");
+                    return false;
+                }
+
+                await Task.Delay(200, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (disabledProfile)
+                {
+                    TryVerifyAndRestoreProfile(device, address, profile, targetDeviceName, _radioService);
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+
+            await Task.Delay(300, ct).ConfigureAwait(false);
+
+            for (int attempt = 1; attempt <= 5; attempt++)
+            {
+                try
+                {
+                    if (attempt > 1) await Task.Delay(500, ct).ConfigureAwait(false);
+                    bool cycleConnected = IsAudioConnectionEstablished(device, address, targetDeviceName, out var cycleAudioState);
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt}/5 (profile={profile}): Connected={device.Connected}, AudioEndpointState={cycleAudioState}");
+                    if (cycleConnected)
+                    {
+                        return true;
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt} exception: {ex.Message}");
+                }
+            }
+
+            return false;
+        }
+
         public async Task<DeviceOperationResult> ConnectAsync(ulong address, string name, CancellationToken ct)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudioConnectionStrategy.ConnectAsync called for {address:X12}");
+            if (ct.IsCancellationRequested) return DeviceOperationResult.Cancelled();
 
             return await Task.Run(async () =>
             {
                 try
                 {
-                    bool isBleSupported = await CheckIsBleSupportedAsync(address).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+
+                    RecoverPendingProfileRestores(_radioService, address);
+
                     var device = FindPairedClassicDevice(address);
                     if (device == null)
                     {
@@ -773,7 +1080,7 @@ namespace bluetooth_turnon.Services
 
                     string targetDeviceName = device.DeviceName ?? (name ?? "Audio Device");
                     device.Refresh();
-                    if (device.Connected)
+                    if (device.Connected || GetBluetoothAudioEndpointState(address, targetDeviceName) == BtAudioEndpointState.Active)
                     {
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetDeviceName}' is already connected.");
                         return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected.");
@@ -785,19 +1092,26 @@ namespace bluetooth_turnon.Services
                         var swWake = Stopwatch.StartNew();
                         await WakeBasebandLinkAsync(address, ct).ConfigureAwait(false);
                         swWake.Stop();
-                        device.Refresh();
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 2: Wake] elapsed={swWake.ElapsedMilliseconds}ms, Connected={device.Connected}");
-                        if (device.Connected)
+                        ct.ThrowIfCancellationRequested();
+
+                        bool wakeConnected = IsAudioConnectionEstablished(device, address, targetDeviceName, out var wakeAudioState);
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  [Step 2: Wake] elapsed={swWake.ElapsedMilliseconds}ms, Connected={device.Connected}, AudioEndpointState={wakeAudioState}");
+                        if (wakeConnected)
                         {
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' connected after baseband wake in {swWake.ElapsedMilliseconds}ms.");
-                            _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                            await ConnectionService.SchedulePostConnectBatteryQueryAsync(address, targetDeviceName, _batteryService, ct).ConfigureAwait(false);
                             return DeviceOperationResult.Succeeded($"'{targetDeviceName}' connected after baseband wake in {swWake.ElapsedMilliseconds}ms.");
+                        }
+                        if (device.Connected && wakeAudioState == BtAudioEndpointState.UnpluggedOnly)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  [Step 2: Wake] Baseband ACL link opened for '{targetDeviceName}', but audio endpoints remain unplugged; proceeding to CoreAudio reconnect.");
                         }
                     }
 
                     // Step 3: Best-effort Windows Core Audio (IKsControl)
                     if (BluetoothManager.EnableStepCoreAudio)
                     {
+                        ct.ThrowIfCancellationRequested();
                         var swCore = Stopwatch.StartNew();
                         bool coreAudioTriggered = TrySendCoreAudioBtCommand(address, targetDeviceName, connect: true);
                         swCore.Stop();
@@ -805,18 +1119,31 @@ namespace bluetooth_turnon.Services
 
                         if (coreAudioTriggered)
                         {
-                            for (int caAttempt = 1; caAttempt <= 3; caAttempt++)
+                            bool retriggeredAfterAclWake = false;
+                            for (int caAttempt = 1; caAttempt <= 6; caAttempt++)
                             {
                                 await Task.Delay(500, ct).ConfigureAwait(false);
                                 try
                                 {
-                                    device.Refresh();
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio reconnect verify attempt {caAttempt}/3: Connected={device.Connected}");
-                                    if (device.Connected)
+                                    bool caConnected = IsAudioConnectionEstablished(device, address, targetDeviceName, out var caAudioState);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio reconnect verify attempt {caAttempt}/6: Connected={device.Connected}, AudioEndpointState={caAudioState}");
+                                    if (caConnected)
                                     {
-                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms.");
-                                        _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms (attempt {caAttempt}/6).");
+                                        await ConnectionService.SchedulePostConnectBatteryQueryAsync(address, targetDeviceName, _batteryService, ct).ConfigureAwait(false);
                                         return DeviceOperationResult.Succeeded($"'{targetDeviceName}' reconnected successfully via CoreAudio in {swCore.ElapsedMilliseconds}ms.");
+                                    }
+
+                                    if (device.Connected && caAudioState == BtAudioEndpointState.UnpluggedOnly && !retriggeredAfterAclWake)
+                                    {
+                                        retriggeredAfterAclWake = true;
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: Baseband ACL became connected for '{targetDeviceName}'; re-sending KSPROPERTY_ONESHOT_RECONNECT.");
+                                        TrySendCoreAudioBtCommand(address, targetDeviceName, connect: true);
+                                    }
+                                    else if (caAttempt >= 3 && !device.Connected)
+                                    {
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  CoreAudio: No baseband link after 1.5s (AudioEndpointState={caAudioState}); falling through to ServiceCycle.");
+                                        break;
                                     }
                                 }
                                 catch (OperationCanceledException) { throw; }
@@ -828,103 +1155,53 @@ namespace bluetooth_turnon.Services
                         }
                     }
 
-                    // Step 4: Two-pass service state cycle
-                    if (BluetoothManager.EnableStepServiceCycle)
+                    // Step 4: Sequential single-profile service state cycle (cycle A2DP first without disturbing HFP)
+                    if (BluetoothManager.EnableStepServiceCycle && IsRadioCurrentlyOn(_radioService))
                     {
+                        ct.ThrowIfCancellationRequested();
                         var swCycle = Stopwatch.StartNew();
-                        var candidateProfiles = new[]
-                        {
-                            BluetoothService.AudioSink,
-                            BluetoothService.Handsfree,
-                            BluetoothService.Headset
-                        };
 
-                        var profilesToCycle = new List<Guid>();
+                        var installedSet = new HashSet<Guid>();
                         try
                         {
                             var installed = device.InstalledServices;
-                            if (installed != null && installed.Count > 0)
+                            if (installed != null)
                             {
-                                foreach (var cand in candidateProfiles)
-                                {
-                                    if (installed.Contains(cand))
-                                    {
-                                        profilesToCycle.Add(cand);
-                                    }
-                                }
+                                foreach (var svc in installed) installedSet.Add(svc);
                             }
                         }
                         catch { }
 
-                        if (profilesToCycle.Count == 0)
+                        var primaryProfiles = new List<Guid>();
+                        if (installedSet.Contains(BluetoothService.AudioSink) || installedSet.Count == 0)
                         {
-                            profilesToCycle.Add(BluetoothService.AudioSink);
+                            primaryProfiles.Add(BluetoothService.AudioSink);
                         }
-
-                        var disabledProfiles = new List<Guid>();
-                        try
+                        else if (installedSet.Contains(BluetoothService.Handsfree))
                         {
-                            foreach (var profile in profilesToCycle)
-                            {
-                                if (ct.IsCancellationRequested) break;
-                                try
-                                {
-                                    RecordPendingProfileRestore(address, profile);
-                                    device.SetServiceState(profile, false);
-                                    disabledProfiles.Add(profile);
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) succeeded for '{targetDeviceName}'");
-                                }
-                                catch (Exception ex)
-                                {
-                                    ClearPendingProfileRestore(address, profile);
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, false) note: {ex.Message}");
-                                }
-                            }
-
-                            if (disabledProfiles.Count > 0)
-                            {
-                                await Task.Delay(200, ct).ConfigureAwait(false);
-                            }
+                            primaryProfiles.Add(BluetoothService.Handsfree);
                         }
-                        finally
+                        else if (installedSet.Contains(BluetoothService.Headset))
                         {
-                            foreach (var profile in disabledProfiles)
-                            {
-                                try
-                                {
-                                    device.SetServiceState(profile, true);
-                                    ClearPendingProfileRestore(address, profile);
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  SetServiceState({profile}, true) restored for '{targetDeviceName}'");
-                                }
-                                catch (Exception ex)
-                                {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  SetServiceState({profile}, true) cleanup note (keeping pending restore marker): {ex.Message}");
-                                }
-                            }
+                            primaryProfiles.Add(BluetoothService.Headset);
                         }
-
-                        ct.ThrowIfCancellationRequested();
-
-                        await Task.Delay(500, ct).ConfigureAwait(false);
+                        else
+                        {
+                            primaryProfiles.Add(BluetoothService.AudioSink);
+                        }
 
                         bool connected = false;
-                        for (int attempt = 1; attempt <= 5; attempt++)
+                        foreach (var profile in primaryProfiles)
                         {
-                            try
+                            if (ct.IsCancellationRequested || !IsRadioCurrentlyOn(_radioService))
                             {
-                                if (attempt > 1) await Task.Delay(500, ct).ConfigureAwait(false);
-                                device.Refresh();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt}/5: Connected={device.Connected}");
-                                if (device.Connected)
-                                {
-                                    connected = true;
-                                    break;
-                                }
+                                break;
                             }
-                            catch (OperationCanceledException) { throw; }
-                            catch (Exception ex)
+
+                            connected = await CycleSingleProfileAndVerifyAsync(device, address, targetDeviceName, profile, ct).ConfigureAwait(false);
+                            if (connected)
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Connection verify attempt {attempt} exception: {ex.Message}");
+                                break;
                             }
                         }
 
@@ -934,7 +1211,7 @@ namespace bluetooth_turnon.Services
                         if (connected)
                         {
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' connected successfully via service state cycle in {swCycle.ElapsedMilliseconds}ms.");
-                            _batteryService?.ScheduleDeferredBatteryQuery(address, targetDeviceName, isClassicOnly: !isBleSupported, immediate: true);
+                            await ConnectionService.SchedulePostConnectBatteryQueryAsync(address, targetDeviceName, _batteryService, ct).ConfigureAwait(false);
                             return DeviceOperationResult.Succeeded($"'{targetDeviceName}' connected successfully via service state cycle in {swCycle.ElapsedMilliseconds}ms.");
                         }
                     }
@@ -978,19 +1255,21 @@ namespace bluetooth_turnon.Services
 
                     for (int attempt = 1; attempt <= 8; attempt++)
                     {
+                        ct.ThrowIfCancellationRequested();
                         if (_radioService.UserRequestedAdapterOff) return DeviceOperationResult.Cancelled("User requested adapter OFF during radio bounce.");
                         await Task.Delay(1000, ct).ConfigureAwait(false);
 
                         var bounceDevice = FindPairedClassicDevice(address);
                         if (bounceDevice != null)
                         {
-                            bounceDevice.Refresh();
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Radio bounce verify attempt {attempt}/8: Connected={bounceDevice.Connected}");
-                            if (bounceDevice.Connected)
+                            string bounceName = bounceDevice.DeviceName ?? targetDeviceName;
+                            bool bounceConnected = IsAudioConnectionEstablished(bounceDevice, address, bounceName, out var bounceAudioState);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Radio bounce verify attempt {attempt}/8: Connected={bounceDevice.Connected}, AudioEndpointState={bounceAudioState}");
+                            if (bounceConnected)
                             {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{bounceDevice.DeviceName}' connected successfully after radio bounce on attempt {attempt}/8.");
-                                _batteryService?.ScheduleDeferredBatteryQuery(address, bounceDevice.DeviceName, isClassicOnly: !isBleSupported, immediate: true);
-                                return DeviceOperationResult.Succeeded($"'{bounceDevice.DeviceName}' connected successfully after radio bounce on attempt {attempt}/8.");
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{bounceName}' connected successfully after radio bounce on attempt {attempt}/8.");
+                                await ConnectionService.SchedulePostConnectBatteryQueryAsync(address, bounceName, _batteryService, ct).ConfigureAwait(false);
+                                return DeviceOperationResult.Succeeded($"'{bounceName}' connected successfully after radio bounce on attempt {attempt}/8.");
                             }
                         }
                     }
@@ -1006,17 +1285,19 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"  ClassicAudioConnectionStrategy.ConnectAsync exception: {ex.Message}");
                     return DeviceOperationResult.Failed(ex.Message);
                 }
-            }, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
 
         public async Task<DeviceOperationResult> DisconnectAsync(ulong address, string name, CancellationToken ct)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudioConnectionStrategy.DisconnectAsync called for {address:X12}");
+            if (ct.IsCancellationRequested) return DeviceOperationResult.Cancelled();
 
             return await Task.Run(async () =>
             {
                 try
                 {
+                    ct.ThrowIfCancellationRequested();
                     var device = FindPairedClassicDevice(address);
                     if (device == null)
                     {
@@ -1026,7 +1307,8 @@ namespace bluetooth_turnon.Services
 
                     string targetName = device.DeviceName ?? (name ?? "Audio Device");
                     device.Refresh();
-                    if (!device.Connected)
+                    bool initiallyActiveAudio = GetBluetoothAudioEndpointState(address, targetName) == BtAudioEndpointState.Active;
+                    if (!device.Connected && !initiallyActiveAudio)
                     {
                         _batteryService?.HandleDeviceDisconnected(address);
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetName}' is already disconnected.");
@@ -1073,8 +1355,9 @@ namespace bluetooth_turnon.Services
                         try
                         {
                             device.Refresh();
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt}/5: Connected={device.Connected}");
-                            if (!device.Connected)
+                            bool activeAudio = GetBluetoothAudioEndpointState(address, targetName) == BtAudioEndpointState.Active;
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt}/5: Connected={device.Connected}, ActiveAudio={activeAudio}");
+                            if (!device.Connected && !activeAudio)
                             {
                                 disconnected = true;
                                 break;
@@ -1086,7 +1369,8 @@ namespace bluetooth_turnon.Services
                         }
                     }
 
-                    if (disconnected || !device.Connected)
+                    bool finalActiveAudio = GetBluetoothAudioEndpointState(address, targetName) == BtAudioEndpointState.Active;
+                    if (disconnected || (!device.Connected && !finalActiveAudio))
                     {
                         _batteryService?.HandleDeviceDisconnected(address);
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' disconnected successfully.");
@@ -1105,7 +1389,7 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"  ClassicAudio.DisconnectAsync exception: {ex.Message}");
                     return DeviceOperationResult.Failed(ex.Message);
                 }
-            }, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
     }
 }

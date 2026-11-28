@@ -572,7 +572,7 @@ namespace bluetooth_turnon
                 SetDoubleBuffered(panelDeviceList);
 
                 labelDevicesHeader.Text = "PAIRED DEVICES";
-                labelFooter.Text = "Connectify  v2.0";
+                labelFooter.Text = "Connectify  v2.0.3";
                 CenterHeaderControls();
 
                 if (this.WindowState == FormWindowState.Normal && this.Width > 0 && this.Height > 0)
@@ -1238,9 +1238,11 @@ namespace bluetooth_turnon
                         inFlightColor = hold.Color;
                     }
 
-                    string typeLabelText = GetDeviceTypeLabel(device.DeviceType);
+                    string typeLabelText = device.IsConnected
+                        ? $"Connected  \u2022  {(device.BatteryPercent.HasValue ? GetCompactDeviceTypeLabel(device.DeviceType) : GetDeviceTypeLabel(device.DeviceType))}"
+                        : GetDeviceTypeLabel(device.DeviceType);
                     Color typeLabelColor = device.IsConnected
-                        ? Color.FromArgb(120, accentColor.R, accentColor.G, accentColor.B)
+                        ? Color.FromArgb(220, accentColor.R, accentColor.G, accentColor.B)
                         : Color.FromArgb(100, 100, 110);
 
                     string batteryText = device.BatteryPercent.HasValue ? $"{device.BatteryPercent.Value}%" : "";
@@ -1576,6 +1578,26 @@ namespace bluetooth_turnon
             if (battery.Value >= 85)  return "full_battery_480px.png";              // 85-100 %
             if (battery.Value >= 21)  return "Almost Charged Battery_480px.png";   // 21-84  %
             return "empty_battery_480px.png";                                       // 0-20   %
+        }
+
+        private static string GetCompactDeviceTypeLabel(BluetoothDeviceType type)
+        {
+            switch (type)
+            {
+                case BluetoothDeviceType.Earbuds:     return "Earbuds";
+                case BluetoothDeviceType.Headphones:  return "Headphones";
+                case BluetoothDeviceType.Headset:     return "Headset";
+                case BluetoothDeviceType.Speaker:     return "Speaker";
+                case BluetoothDeviceType.Microphone:  return "Microphone";
+                case BluetoothDeviceType.Mouse:       return "Mouse";
+                case BluetoothDeviceType.Keyboard:    return "Keyboard";
+                case BluetoothDeviceType.Controller:  return "Controller";
+                case BluetoothDeviceType.Phone:       return "Smartphone";
+                case BluetoothDeviceType.Smartwatch:  return "Smartwatch";
+                case BluetoothDeviceType.Computer:    return "Computer";
+                case BluetoothDeviceType.AudioDevice: return "Audio Device";
+                default:                              return "Device";
+            }
         }
 
         private static string GetDeviceTypeLabel(BluetoothDeviceType type)

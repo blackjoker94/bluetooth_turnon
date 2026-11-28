@@ -90,6 +90,79 @@ namespace bluetooth_turnon.Services
             }
         }
 
+        internal static async Task<bool> CheckIsBlePairedAsync(
+            ulong address,
+            IBatteryService batteryService,
+            CancellationToken ct)
+        {
+            if (address == 0) return false;
+
+            if (batteryService != null && batteryService.BatteryCache.TryGetValue(address, out var entry))
+            {
+                if (entry.IsClassicOnly) return false;
+            }
+
+            try
+            {
+                // Query paired BLE devices only; GetDeviceSelectorFromBluetoothAddress includes
+                // IssueInquiry:=True, which triggers a ~30s over-the-air scan on Classic-only devices.
+                string selector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
+                using (var lookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500)))
+                using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, lookupCts.Token))
+                {
+                    var devices = await Windows.Devices.Enumeration.DeviceInformation
+                        .FindAllAsync(selector).AsTask(linkedCts.Token).ConfigureAwait(false);
+                    if (devices != null)
+                    {
+                        foreach (var d in devices)
+                        {
+                            if (BatteryPolicy.TryExtractAddressFromBleDeviceId(d.Id) == address)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"CheckIsBlePairedAsync({address:X12}) exception: {ex.Message}");
+            }
+
+            return false;
+        }
+
+        internal static async Task SchedulePostConnectBatteryQueryAsync(
+            ulong address,
+            string deviceName,
+            IBatteryService batteryService,
+            CancellationToken ct)
+        {
+            if (batteryService == null || address == 0 || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            bool isBlePaired = false;
+            try
+            {
+                isBlePaired = await CheckIsBlePairedAsync(address, batteryService, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!ct.IsCancellationRequested)
+            {
+                batteryService.ScheduleDeferredBatteryQuery(address, deviceName, isClassicOnly: !isBlePaired, immediate: true);
+            }
+        }
+
         private static BluetoothDeviceInfo FindPairedClassicDevice(ulong address)
         {
             using (var client = new BluetoothClient())

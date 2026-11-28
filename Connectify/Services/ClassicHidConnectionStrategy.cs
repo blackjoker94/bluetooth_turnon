@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using InTheHand.Net.Bluetooth;
 using InTheHand.Net.Sockets;
-using Windows.Devices.Bluetooth;
 
 namespace bluetooth_turnon.Services
 {
@@ -19,39 +18,17 @@ namespace bluetooth_turnon.Services
 
         public bool CanHandle(ConnectionRoute route) => route == ConnectionRoute.ClassicWithHid;
 
-        private async Task<bool> CheckIsBleSupportedAsync(ulong address)
-        {
-            if (_batteryService != null && _batteryService.BatteryCache.TryGetValue(address, out var entry))
-            {
-                if (entry.IsClassicOnly) return false;
-            }
-
-            try
-            {
-                string selector = BluetoothLEDevice.GetDeviceSelectorFromBluetoothAddress(address);
-                var devices = await Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(selector).AsTask().ConfigureAwait(false);
-                if (devices != null && devices.Count > 0)
-                {
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"CheckIsBleSupportedAsync({address:X12}) exception: {ex.Message}");
-            }
-
-            return false;
-        }
-
         public async Task<DeviceOperationResult> ConnectAsync(ulong address, string name, CancellationToken ct)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHidConnectionStrategy.ConnectAsync called for {address:X12}");
+            if (ct.IsCancellationRequested) return DeviceOperationResult.Cancelled();
 
             return await Task.Run(async () =>
             {
                 try
                 {
-                    bool isBleSupported = await CheckIsBleSupportedAsync(address).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+
                     using (var client = new BluetoothClient())
                     {
                         var paired = client.PairedDevices;
@@ -97,7 +74,7 @@ namespace bluetooth_turnon.Services
                                 if (device.Connected)
                                 {
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHid: '{targetName}' connected successfully on attempt {attempt}/5.");
-                                    _batteryService?.ScheduleDeferredBatteryQuery(address, targetName, isClassicOnly: !isBleSupported, immediate: true);
+                                    await ConnectionService.SchedulePostConnectBatteryQueryAsync(address, targetName, _batteryService, ct).ConfigureAwait(false);
                                     return DeviceOperationResult.Succeeded($"'{targetName}' connected successfully on attempt {attempt}/5.");
                                 }
                             }
@@ -121,17 +98,20 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"  ClassicHid.ConnectAsync exception: {ex.Message}");
                     return DeviceOperationResult.Failed(ex.Message);
                 }
-            }, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
 
         public async Task<DeviceOperationResult> DisconnectAsync(ulong address, string name, CancellationToken ct)
         {
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHidConnectionStrategy.DisconnectAsync called for {address:X12}");
+            if (ct.IsCancellationRequested) return DeviceOperationResult.Cancelled();
 
             return await Task.Run(async () =>
             {
                 try
                 {
+                    ct.ThrowIfCancellationRequested();
+
                     using (var client = new BluetoothClient())
                     {
                         var paired = client.PairedDevices;
@@ -189,7 +169,7 @@ namespace bluetooth_turnon.Services
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"  ClassicHid.DisconnectAsync exception: {ex.Message}");
                     return DeviceOperationResult.Failed(ex.Message);
                 }
-            }, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
     }
 }
