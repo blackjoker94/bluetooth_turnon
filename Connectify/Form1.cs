@@ -670,7 +670,7 @@ namespace bluetooth_turnon
                 };
 
                 labelDevicesHeader.Text = "PAIRED DEVICES";
-                labelFooter.Text = "Connectify  v2.0.3";
+                labelFooter.Text = "Connectify  v2.1.0";
                 CenterHeaderControls();
 
                 if (this.WindowState == FormWindowState.Normal && this.Width > 0 && this.Height > 0)
