@@ -41,7 +41,7 @@ namespace bluetooth_turnon.Services
 
                         string targetName = device.DeviceName ?? (name ?? "HID Device");
                         device.Refresh();
-                        if (device.Connected)
+                        if (device.Connected || await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false))
                         {
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHid: '{targetName}' is already connected.");
                             return DeviceOperationResult.AlreadyConnected($"'{targetName}' is already connected.");
@@ -70,8 +70,9 @@ namespace bluetooth_turnon.Services
                             try
                             {
                                 device.Refresh();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ClassicHid verify attempt {attempt}/5: Connected={device.Connected}");
-                                if (device.Connected)
+                                bool isConnected = device.Connected || await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false);
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ClassicHid verify attempt {attempt}/5: Connected={isConnected}");
+                                if (isConnected)
                                 {
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHid: '{targetName}' connected successfully on attempt {attempt}/5.");
                                     await ConnectionService.SchedulePostConnectBatteryQueryAsync(address, targetName, _batteryService, ct).ConfigureAwait(false);
@@ -124,7 +125,7 @@ namespace bluetooth_turnon.Services
 
                         string targetName = device.DeviceName ?? (name ?? "HID Device");
                         device.Refresh();
-                        if (!device.Connected)
+                        if (!device.Connected && !await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false))
                         {
                             _batteryService?.HandleDeviceDisconnected(address);
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHid: '{targetName}' is already disconnected.");
@@ -142,14 +143,16 @@ namespace bluetooth_turnon.Services
                             try
                             {
                                 device.Refresh();
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ClassicHid disconnect verify attempt {attempt}/5: Connected={device.Connected}");
-                                if (!device.Connected)
+                                bool stillConnected = device.Connected || await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false);
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ClassicHid disconnect verify attempt {attempt}/5: Connected={stillConnected}");
+                                if (!stillConnected)
                                 {
                                     _batteryService?.HandleDeviceDisconnected(address);
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicHid: '{targetName}' disconnected successfully.");
                                     return DeviceOperationResult.Succeeded($"'{targetName}' disconnected successfully.");
                                 }
                             }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                             catch (Exception ex)
                             {
                                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  ClassicHid disconnect verify attempt {attempt} exception: {ex.Message}");

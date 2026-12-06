@@ -26,7 +26,7 @@ namespace bluetooth_turnon
         private int? _batteryPercent;
         private int? _lastGoodBattery;
         private DateTime? _lastGoodUtc;
-        private BatteryQueryOutcome _outcome;
+        private BatteryQueryOutcome _outcome = BatteryQueryOutcome.Unknown;
         private DateTime _lastCheckedUtc;
         private int _failureCount;
         private DateTime _nextAllowedRetryUtc;
@@ -308,6 +308,7 @@ namespace bluetooth_turnon
                     int hyphenIdx = sub.IndexOf('-');
                     if (hyphenIdx > 0)
                     {
+                        string beforeHyphen = sub.Substring(0, hyphenIdx).Replace(":", "").Trim();
                         string afterHyphen = sub.Substring(hyphenIdx + 1);
                         int endAfter = afterHyphen.IndexOfAny(new[] { '_', '#' });
                         if (endAfter > 0) afterHyphen = afterHyphen.Substring(0, endAfter);
@@ -316,12 +317,30 @@ namespace bluetooth_turnon
                         {
                             return devAddr;
                         }
+
+                        // Try trimming a trailing hyphenated suffix (e.g., "<adapter>-<deviceMAC>-<serviceSuffix>")
+                        int trailingHyphen = afterHyphen.IndexOf('-');
+                        if (trailingHyphen > 0)
+                        {
+                            string devPart = afterHyphen.Substring(0, trailingHyphen).Replace(":", "").Trim();
+                            if (devPart.Length == 12 && ulong.TryParse(devPart, System.Globalization.NumberStyles.HexNumber, null, out devAddr) && devAddr != 0)
+                            {
+                                return devAddr;
+                            }
+                        }
+
+                        // If the prefix before '-' is already a 12-hex local adapter MAC, NEVER fall through and return the adapter's MAC as the device address.
+                        if (beforeHyphen.Length == 12 && ulong.TryParse(beforeHyphen, System.Globalization.NumberStyles.HexNumber, null, out _))
+                        {
+                            return 0;
+                        }
                     }
 
+                    sub = sub.TrimStart('_', '#');
                     int endIdx = sub.IndexOfAny(new[] { '-', '_', '#' });
                     if (endIdx > 0) sub = sub.Substring(0, endIdx);
                     sub = sub.Replace(":", "").Replace("-", "").Trim();
-                    if (ulong.TryParse(sub, System.Globalization.NumberStyles.HexNumber, null, out ulong addr))
+                    if (ulong.TryParse(sub, System.Globalization.NumberStyles.HexNumber, null, out ulong addr) && addr != 0)
                     {
                         return addr;
                     }

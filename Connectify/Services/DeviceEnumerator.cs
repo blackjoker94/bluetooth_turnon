@@ -21,6 +21,7 @@ namespace bluetooth_turnon.Services
         private DeviceWatcher _bleWatcher;
         private volatile bool _classicEnumerationComplete;
         private volatile bool _bleEnumerationComplete;
+        private readonly object _watcherLifecycleLock = new object();
         private readonly object _watcherDebounceLock = new object();
         private readonly ConcurrentDictionary<ulong, (string Name, BluetoothDeviceType Type, bool IsConnected)> _cachedDevices =
             new ConcurrentDictionary<ulong, (string Name, BluetoothDeviceType Type, bool IsConnected)>();
@@ -32,6 +33,7 @@ namespace bluetooth_turnon.Services
         private IReadOnlyList<DeviceInfo> _cachedPairedDevicesSnapshot;
         private DateTime _lastSnapshotUtc = DateTime.MinValue;
         private Task<IReadOnlyList<DeviceInfo>> _ongoingSnapshotTask;
+        private int _activeEnumerationCount;
         private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
         private volatile bool _disposed;
 
@@ -65,6 +67,17 @@ namespace bluetooth_turnon.Services
                 _cachedPairedDevicesSnapshot = null;
                 _ongoingSnapshotTask = null;
             }
+        }
+
+        public void EvictDeviceFromCaches(ulong address)
+        {
+            if (address == 0) return;
+
+            _cachedDevices.TryRemove(address, out _);
+            _bleAddresses.TryRemove(address, out _);
+            _classicConnectedAddresses.TryRemove(address, out _);
+            _bleConnectedAddresses.TryRemove(address, out _);
+            InvalidateDeviceSnapshotCache();
         }
 
         private void TriggerDeviceConnectionChangedDebounced()
@@ -107,8 +120,9 @@ namespace bluetooth_turnon.Services
             }
 
             var radio = _radioService.BluetoothRadio;
-            bool? state = (radio != null && radio.State != RadioState.Unknown)
-                ? (radio.State == RadioState.On)
+            var radioState = RadioService.TryGetRadioState(radio);
+            bool? state = (radio != null && radioState != RadioState.Unknown)
+                ? (radioState == RadioState.On)
                 : await _radioService.GetAdapterStateAsync(ct).ConfigureAwait(false);
 
             if (_disposed || ct.IsCancellationRequested)
@@ -146,6 +160,7 @@ namespace bluetooth_turnon.Services
                 {
                     // Run shared enumeration on the enumerator lifetime token so cancelling one caller's ct
                     // never aborts or poisons the shared snapshot for other concurrent callers.
+                    _activeEnumerationCount++;
                     _ongoingSnapshotTask = EnumeratePairedDevicesCoreAsync(_disposeCts.Token);
                     taskToAwait = _ongoingSnapshotTask;
                 }
@@ -263,6 +278,8 @@ namespace bluetooth_turnon.Services
                     DeviceInformationCollection bleCollection = null;
                     var pairedBleAddresses = new HashSet<ulong>();
                     var winRtClassicConnected = new Dictionary<ulong, bool>();
+                    Task<DeviceInformationCollection> classicAepTask = null;
+                    bool classicAepAwaited = false;
                     try
                     {
                         string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
@@ -272,7 +289,7 @@ namespace bluetooth_turnon.Services
                         ).AsTask(ct);
 
                         string classicSelector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
-                        var classicAepTask = DeviceInformation.FindAllAsync(
+                        classicAepTask = DeviceInformation.FindAllAsync(
                             classicSelector,
                             new string[] { "System.Devices.Aep.IsConnected" }
                         ).AsTask(ct);
@@ -298,6 +315,7 @@ namespace bluetooth_turnon.Services
                                 if (completedClassic == classicAepTask)
                                 {
                                     classicAepTimeoutCts.Cancel();
+                                    classicAepAwaited = true;
                                     var classicAepCollection = await classicAepTask.ConfigureAwait(false);
                                     if (classicAepCollection != null)
                                     {
@@ -326,6 +344,17 @@ namespace bluetooth_turnon.Services
                     {
                         bleErrored = true;
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync BLE enumeration exception: {ex.Message}");
+                    }
+                    finally
+                    {
+                        if (!classicAepAwaited && classicAepTask != null)
+                        {
+                            _ = classicAepTask.ContinueWith(
+                                t => { var _ = t.Exception; },
+                                CancellationToken.None,
+                                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                                TaskScheduler.Default);
+                        }
                     }
 
                     // 1. Enumerate Classic Bluetooth paired devices
@@ -545,16 +574,21 @@ namespace bluetooth_turnon.Services
                                         list.Add(new DeviceInfo(name, battery, deviceType, isConnected, address));
                                     }
                                 }
-                                catch (OperationCanceledException) { throw; }
+                                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                                catch (OperationCanceledException)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"GetPairedDevicesAsync: FromIdAsync timed out (3s) for BLE device '{devInfo.Name}'; skipping.");
+                                }
                                 catch (Exception ex)
                                 {
                                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync: BLE entry processing exception for '{devInfo.Name}': {ex.Message}");
                                 }
                                 finally
                                 {
-                                    if (!isCachedHandle && (_connectionService == null || !_connectionService.ConnectedBleDevices.ContainsKey(address)))
+                                    if (!isCachedHandle && bleDevice != null &&
+                                        (_connectionService == null || !_connectionService.ConnectedBleDevices.TryGetValue(address, out var trackedBle) || !ReferenceEquals(trackedBle, bleDevice)))
                                     {
-                                        try { bleDevice?.Dispose(); } catch { }
+                                        try { bleDevice.Dispose(); } catch { }
                                     }
                                 }
                             }
@@ -631,6 +665,17 @@ namespace bluetooth_turnon.Services
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"GetPairedDevicesAsync outer exception: {ex.Message}");
                 return null;
             }
+            finally
+            {
+                lock (_snapshotLock)
+                {
+                    _activeEnumerationCount--;
+                    if (_disposed && _activeEnumerationCount == 0)
+                    {
+                        try { _disposeCts.Dispose(); } catch { }
+                    }
+                }
+            }
         }
 
         private static bool IsAudioDeviceCategory(int codMajor, BluetoothDeviceType deviceType)
@@ -649,18 +694,23 @@ namespace bluetooth_turnon.Services
             try
             {
                 var radio = _radioService.BluetoothRadio;
-                bool? adapterState = (radio != null && radio.State != RadioState.Unknown)
-                    ? (radio.State == RadioState.On)
+                var radioState = RadioService.TryGetRadioState(radio);
+                bool? adapterState = (radio != null && radioState != RadioState.Unknown)
+                    ? (radioState == RadioState.On)
                     : await _radioService.GetAdapterStateAsync(ct).ConfigureAwait(false);
 
                 if (adapterState != true) return false;
 
-                if (_connectionService != null && _connectionService.ConnectedBleDevices.TryGetValue(address, out var bleDev))
+                if (_connectionService != null && _connectionService.ConnectedBleDevices.TryGetValue(address, out var bleDev) && bleDev != null)
                 {
-                    if (bleDev != null && bleDev.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                    try
                     {
-                        return true;
+                        if (bleDev.ConnectionStatus == BluetoothConnectionStatus.Connected)
+                        {
+                            return true;
+                        }
                     }
+                    catch { }
                 }
 
                 return await Task.Run(async () =>
@@ -750,6 +800,8 @@ namespace bluetooth_turnon.Services
                                 }
                             }
                         }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch { }
                         finally
                         {
                             if (ble != null && (_connectionService == null || !_connectionService.ConnectedBleDevices.TryGetValue(address, out var tracked) || !ReferenceEquals(tracked, ble)))
@@ -914,10 +966,12 @@ namespace bluetooth_turnon.Services
 
             try
             {
-                if (_radioService.BluetoothRadio != null && _radioService.BluetoothRadio.State != RadioState.On)
+                if (_radioService.BluetoothRadio != null && RadioService.TryGetRadioState(_radioService.BluetoothRadio) != RadioState.On)
                 {
                     _cachedDevices.Clear();
                     _bleAddresses.Clear();
+                    _classicConnectedAddresses.Clear();
+                    _bleConnectedAddresses.Clear();
                     return false;
                 }
 
@@ -980,7 +1034,7 @@ namespace bluetooth_turnon.Services
 
             try
             {
-                if (_radioService.BluetoothRadio != null && _radioService.BluetoothRadio.State != RadioState.On)
+                if (_radioService.BluetoothRadio != null && RadioService.TryGetRadioState(_radioService.BluetoothRadio) != RadioState.On)
                 {
                     _cachedDevices.Clear();
                     _bleAddresses.Clear();
@@ -1068,6 +1122,7 @@ namespace bluetooth_turnon.Services
                                     }
                                 }
                             }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                             catch { }
                             finally
                             {
@@ -1161,69 +1216,106 @@ namespace bluetooth_turnon.Services
 
         public void StartDeviceWatcher()
         {
-            bool classicRunning = _classicWatcher != null &&
-                (_classicWatcher.Status == DeviceWatcherStatus.Started ||
-                 _classicWatcher.Status == DeviceWatcherStatus.EnumerationCompleted);
-            bool bleRunning = _bleWatcher != null &&
-                (_bleWatcher.Status == DeviceWatcherStatus.Started ||
-                 _bleWatcher.Status == DeviceWatcherStatus.EnumerationCompleted);
-
-            if (classicRunning && bleRunning)
+            lock (_watcherLifecycleLock)
             {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "DeviceWatcher: Both Classic and BLE watchers already running, ignoring start request");
-                return;
-            }
+                if (_disposed) return;
 
-            StopDeviceWatcher();
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Starting Classic and BLE watchers...");
+                bool classicRunning = _classicWatcher != null &&
+                    (_classicWatcher.Status == DeviceWatcherStatus.Started ||
+                     _classicWatcher.Status == DeviceWatcherStatus.EnumerationCompleted);
+                bool bleRunning = _bleWatcher != null &&
+                    (_bleWatcher.Status == DeviceWatcherStatus.Started ||
+                     _bleWatcher.Status == DeviceWatcherStatus.EnumerationCompleted);
 
-            _classicEnumerationComplete = false;
-            _bleEnumerationComplete = false;
+                if (classicRunning && bleRunning)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "DeviceWatcher: Both Classic and BLE watchers already running, ignoring start request");
+                    return;
+                }
 
-            try
-            {
-                string classicSelector = Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromPairingState(true);
-                _classicWatcher = DeviceInformation.CreateWatcher(
-                    classicSelector,
-                    new string[] { "System.Devices.Aep.IsConnected" },
-                    DeviceInformationKind.AssociationEndpoint);
+                StopDeviceWatcherLocked();
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Starting Classic and BLE watchers...");
 
-                _classicWatcher.Added += ClassicWatcher_Added;
-                _classicWatcher.Removed += ClassicWatcher_Removed;
-                _classicWatcher.Updated += ClassicWatcher_Updated;
-                _classicWatcher.EnumerationCompleted += ClassicWatcher_EnumerationCompleted;
+                _classicEnumerationComplete = false;
+                _bleEnumerationComplete = false;
 
-                _classicWatcher.Start();
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Classic watcher started");
-            }
-            catch (Exception ex)
-            {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"DeviceWatcher: Failed to start Classic watcher: {ex.Message}");
-            }
+                try
+                {
+                    string classicSelector = Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromPairingState(true);
+                    _classicWatcher = DeviceInformation.CreateWatcher(
+                        classicSelector,
+                        new string[] { "System.Devices.Aep.IsConnected" },
+                        DeviceInformationKind.AssociationEndpoint);
 
-            try
-            {
-                string bleSelector = Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
-                _bleWatcher = DeviceInformation.CreateWatcher(
-                    bleSelector,
-                    new string[] { "System.Devices.Aep.IsConnected" },
-                    DeviceInformationKind.AssociationEndpoint);
+                    _classicWatcher.Added += ClassicWatcher_Added;
+                    _classicWatcher.Removed += ClassicWatcher_Removed;
+                    _classicWatcher.Updated += ClassicWatcher_Updated;
+                    _classicWatcher.EnumerationCompleted += ClassicWatcher_EnumerationCompleted;
 
-                _bleWatcher.Added += BleWatcher_Added;
-                _bleWatcher.Removed += BleWatcher_Removed;
-                _bleWatcher.Updated += BleWatcher_Updated;
-                _bleWatcher.EnumerationCompleted += BleWatcher_EnumerationCompleted;
+                    _classicWatcher.Start();
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Classic watcher started");
+                }
+                catch (Exception ex)
+                {
+                    if (_classicWatcher != null)
+                    {
+                        try
+                        {
+                            _classicWatcher.Added -= ClassicWatcher_Added;
+                            _classicWatcher.Removed -= ClassicWatcher_Removed;
+                            _classicWatcher.Updated -= ClassicWatcher_Updated;
+                            _classicWatcher.EnumerationCompleted -= ClassicWatcher_EnumerationCompleted;
+                        }
+                        catch { }
+                        _classicWatcher = null;
+                    }
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"DeviceWatcher: Failed to start Classic watcher: {ex.Message}");
+                }
 
-                _bleWatcher.Start();
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: BLE watcher started");
-            }
-            catch (Exception ex)
-            {
-                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"DeviceWatcher: Failed to start BLE watcher: {ex.Message}");
+                try
+                {
+                    string bleSelector = Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
+                    _bleWatcher = DeviceInformation.CreateWatcher(
+                        bleSelector,
+                        new string[] { "System.Devices.Aep.IsConnected" },
+                        DeviceInformationKind.AssociationEndpoint);
+
+                    _bleWatcher.Added += BleWatcher_Added;
+                    _bleWatcher.Removed += BleWatcher_Removed;
+                    _bleWatcher.Updated += BleWatcher_Updated;
+                    _bleWatcher.EnumerationCompleted += BleWatcher_EnumerationCompleted;
+
+                    _bleWatcher.Start();
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: BLE watcher started");
+                }
+                catch (Exception ex)
+                {
+                    if (_bleWatcher != null)
+                    {
+                        try
+                        {
+                            _bleWatcher.Added -= BleWatcher_Added;
+                            _bleWatcher.Removed -= BleWatcher_Removed;
+                            _bleWatcher.Updated -= BleWatcher_Updated;
+                            _bleWatcher.EnumerationCompleted -= BleWatcher_EnumerationCompleted;
+                        }
+                        catch { }
+                        _bleWatcher = null;
+                    }
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"DeviceWatcher: Failed to start BLE watcher: {ex.Message}");
+                }
             }
         }
 
         public void StopDeviceWatcher()
+        {
+            lock (_watcherLifecycleLock)
+            {
+                StopDeviceWatcherLocked();
+            }
+        }
+
+        private void StopDeviceWatcherLocked()
         {
             if (_classicWatcher == null && _bleWatcher == null) return;
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Stopping watchers...");
@@ -1283,7 +1375,7 @@ namespace bluetooth_turnon.Services
             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "DeviceWatcher: Stopped all watchers");
         }
 
-        private static ulong TryExtractAddressFromClassicDeviceId(string deviceId)
+        internal static ulong TryExtractAddressFromClassicDeviceId(string deviceId)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) return 0;
             try
@@ -1298,7 +1390,7 @@ namespace bluetooth_turnon.Services
                     {
                         string afterHyphen = sub.Substring(hyphenIdx + 1);
                         int endAfter = afterHyphen.IndexOfAny(new[] { '_', '#' });
-                        if (endAfter > 0) afterHyphen = afterHyphen.Substring(0, endAfter);
+                        if (endAfter >= 0) afterHyphen = afterHyphen.Substring(0, endAfter);
                         string cleanAfter = afterHyphen.Replace(":", "").Replace("-", "").Trim();
                         if (cleanAfter.Length == 12 &&
                             ulong.TryParse(cleanAfter, System.Globalization.NumberStyles.HexNumber, null, out ulong devAddr) &&
@@ -1306,6 +1398,31 @@ namespace bluetooth_turnon.Services
                         {
                             return devAddr;
                         }
+
+                        int trailingHyphen = afterHyphen.IndexOf('-');
+                        if (trailingHyphen >= 12)
+                        {
+                            string devPart = afterHyphen.Substring(0, trailingHyphen).Replace(":", "").Trim();
+                            if (devPart.Length == 12 &&
+                                ulong.TryParse(devPart, System.Globalization.NumberStyles.HexNumber, null, out devAddr) &&
+                                devAddr != 0)
+                            {
+                                return devAddr;
+                            }
+                        }
+
+                        return 0;
+                    }
+
+                    sub = sub.TrimStart('_', '#');
+                    int endIdx = sub.IndexOfAny(new[] { '_', '#' });
+                    if (endIdx >= 0) sub = sub.Substring(0, endIdx);
+                    sub = sub.Replace(":", "").Trim();
+                    if (sub.Length == 12 &&
+                        ulong.TryParse(sub, System.Globalization.NumberStyles.HexNumber, null, out ulong addr) &&
+                        addr != 0)
+                    {
+                        return addr;
                     }
                 }
             }
@@ -1332,115 +1449,188 @@ namespace bluetooth_turnon.Services
                     _batteryService?.HandleDeviceDisconnected(address);
                 }
             }
+
+            bool anyConnected = _bleConnectedAddresses.ContainsKey(address) || _classicConnectedAddresses.ContainsKey(address);
+            if (_cachedDevices.TryGetValue(address, out var cached))
+            {
+                _cachedDevices[address] = (cached.Name, cached.Type, anyConnected);
+            }
         }
 
         private void ClassicWatcher_EnumerationCompleted(DeviceWatcher sender, object args)
         {
-            _classicEnumerationComplete = true;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "DeviceWatcher (Classic): Initial enumeration complete — now live-watching for changes");
+            if (_disposed) return;
+            try
+            {
+                _classicEnumerationComplete = true;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "DeviceWatcher (Classic): Initial enumeration complete — now live-watching for changes");
+            }
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic) EnumerationCompleted exception: {ex.Message}");
+            }
         }
 
         private void ClassicWatcher_Added(DeviceWatcher sender, DeviceInformation args)
         {
-            ulong addedAddr = TryExtractAddressFromClassicDeviceId(args?.Id);
-            if (addedAddr != 0 && args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            if (_disposed) return;
+            try
             {
-                UpdateTransportConnectionState(isBle: false, addedAddr, isConn, notifyBatteryOnDisconnect: false);
+                ulong addedAddr = TryExtractAddressFromClassicDeviceId(args?.Id);
+                if (addedAddr != 0 && args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+                {
+                    UpdateTransportConnectionState(isBle: false, addedAddr, isConn, notifyBatteryOnDisconnect: false);
+                }
+                if (!_classicEnumerationComplete) return;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device connected/paired: '{args?.Name}'");
+                TriggerDeviceConnectionChangedDebounced();
             }
-            if (!_classicEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device connected/paired: '{args?.Name}'");
-            TriggerDeviceConnectionChangedDebounced();
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic) Added exception: {ex.Message}");
+            }
         }
 
         private void ClassicWatcher_Removed(DeviceWatcher sender, DeviceInformationUpdate args)
         {
-            ulong removedAddr = TryExtractAddressFromClassicDeviceId(args?.Id);
-            if (removedAddr != 0)
+            if (_disposed) return;
+            try
             {
-                UpdateTransportConnectionState(isBle: false, removedAddr, isConnected: false, notifyBatteryOnDisconnect: true);
+                ulong removedAddr = TryExtractAddressFromClassicDeviceId(args?.Id);
+                if (removedAddr != 0)
+                {
+                    if (!_bleAddresses.ContainsKey(removedAddr))
+                    {
+                        _cachedDevices.TryRemove(removedAddr, out _);
+                    }
+                    UpdateTransportConnectionState(isBle: false, removedAddr, isConnected: false, notifyBatteryOnDisconnect: true);
+                }
+                if (!_classicEnumerationComplete) return;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device disconnected/unpaired: {args?.Id}");
+                TriggerDeviceConnectionChangedDebounced();
             }
-            if (!_classicEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): Device disconnected/unpaired: {args?.Id}");
-            TriggerDeviceConnectionChangedDebounced();
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic) Removed exception: {ex.Message}");
+            }
         }
 
         private void ClassicWatcher_Updated(DeviceWatcher sender, DeviceInformationUpdate args)
         {
-            if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            if (_disposed) return;
+            try
             {
-                ulong updatedAddr = TryExtractAddressFromClassicDeviceId(args.Id);
-                UpdateTransportConnectionState(isBle: false, updatedAddr, isConn, notifyBatteryOnDisconnect: true);
+                if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+                {
+                    ulong updatedAddr = TryExtractAddressFromClassicDeviceId(args.Id);
+                    UpdateTransportConnectionState(isBle: false, updatedAddr, isConn, notifyBatteryOnDisconnect: true);
+                }
+                if (!_classicEnumerationComplete) return;
+                if (args == null || !args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): IsConnected changed for {args.Id}");
+                TriggerDeviceConnectionChangedDebounced();
             }
-            if (!_classicEnumerationComplete) return;
-            if (args == null || !args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic): IsConnected changed for {args.Id}");
-            TriggerDeviceConnectionChangedDebounced();
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (Classic) Updated exception: {ex.Message}");
+            }
         }
 
         private void BleWatcher_EnumerationCompleted(DeviceWatcher sender, object args)
         {
-            _bleEnumerationComplete = true;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "DeviceWatcher (BLE): Initial enumeration complete — now live-watching for changes");
+            if (_disposed) return;
+            try
+            {
+                _bleEnumerationComplete = true;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, "DeviceWatcher (BLE): Initial enumeration complete — now live-watching for changes");
+            }
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE) EnumerationCompleted exception: {ex.Message}");
+            }
         }
 
         private void BleWatcher_Added(DeviceWatcher sender, DeviceInformation args)
         {
-            ulong addedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args?.Id);
-            if (addedAddr != 0 && args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            if (_disposed) return;
+            try
             {
-                UpdateTransportConnectionState(isBle: true, addedAddr, isConn, notifyBatteryOnDisconnect: false);
+                ulong addedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args?.Id);
+                if (addedAddr != 0 && args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+                {
+                    UpdateTransportConnectionState(isBle: true, addedAddr, isConn, notifyBatteryOnDisconnect: false);
+                }
+                if (!_bleEnumerationComplete) return;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device connected/paired: '{args?.Name}'");
+                TriggerDeviceConnectionChangedDebounced();
             }
-            if (!_bleEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device connected/paired: '{args?.Name}'");
-            TriggerDeviceConnectionChangedDebounced();
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE) Added exception: {ex.Message}");
+            }
         }
 
         private void BleWatcher_Removed(DeviceWatcher sender, DeviceInformationUpdate args)
         {
-            ulong removedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args?.Id);
-            if (removedAddr != 0)
+            if (_disposed) return;
+            try
             {
-                _cachedDevices.TryRemove(removedAddr, out _);
-                _bleAddresses.TryRemove(removedAddr, out _);
-                UpdateTransportConnectionState(isBle: true, removedAddr, isConnected: false, notifyBatteryOnDisconnect: true);
+                ulong removedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args?.Id);
+                if (removedAddr != 0)
+                {
+                    _bleAddresses.TryRemove(removedAddr, out _);
+                    if (!_classicConnectedAddresses.ContainsKey(removedAddr))
+                    {
+                        _cachedDevices.TryRemove(removedAddr, out _);
+                    }
+                    UpdateTransportConnectionState(isBle: true, removedAddr, isConnected: false, notifyBatteryOnDisconnect: true);
+                }
+                if (!_bleEnumerationComplete) return;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device disconnected/unpaired: {args?.Id}");
+                TriggerDeviceConnectionChangedDebounced();
             }
-            if (!_bleEnumerationComplete) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): Device disconnected/unpaired: {args?.Id}");
-            TriggerDeviceConnectionChangedDebounced();
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE) Removed exception: {ex.Message}");
+            }
         }
 
         private void BleWatcher_Updated(DeviceWatcher sender, DeviceInformationUpdate args)
         {
-            if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
+            if (_disposed) return;
+            try
             {
-                ulong updatedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args.Id);
-                if (updatedAddr != 0)
+                if (args != null && args.Properties.TryGetValue("System.Devices.Aep.IsConnected", out var connVal) && connVal is bool isConn)
                 {
-                    if (_cachedDevices.TryGetValue(updatedAddr, out var cached))
+                    ulong updatedAddr = BatteryPolicy.TryExtractAddressFromBleDeviceId(args.Id);
+                    if (updatedAddr != 0)
                     {
-                        _cachedDevices[updatedAddr] = (cached.Name, cached.Type, isConn);
+                        UpdateTransportConnectionState(isBle: true, updatedAddr, isConn, notifyBatteryOnDisconnect: true);
                     }
-                    UpdateTransportConnectionState(isBle: true, updatedAddr, isConn, notifyBatteryOnDisconnect: true);
                 }
+                if (!_bleEnumerationComplete) return;
+                if (args == null || !args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): IsConnected changed for {args.Id}");
+                TriggerDeviceConnectionChangedDebounced();
             }
-            if (!_bleEnumerationComplete) return;
-            if (args == null || !args.Properties.ContainsKey("System.Devices.Aep.IsConnected")) return;
-            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE): IsConnected changed for {args.Id}");
-            TriggerDeviceConnectionChangedDebounced();
+            catch (Exception ex)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"DeviceWatcher (BLE) Updated exception: {ex.Message}");
+            }
         }
 
         public void Dispose()
         {
-            Task ongoing;
+            bool canDisposeCts;
             lock (_snapshotLock)
             {
                 if (_disposed) return;
                 _disposed = true;
-                try { _disposeCts.Cancel(); } catch { }
-                ongoing = _ongoingSnapshotTask;
+                canDisposeCts = (_activeEnumerationCount == 0);
                 _cachedPairedDevicesSnapshot = null;
                 _ongoingSnapshotTask = null;
             }
+            try { _disposeCts.Cancel(); } catch { }
             _radioService.RadioTurnedOff -= OnRadioTurnedOff;
             _cachedDevices.Clear();
             _bleAddresses.Clear();
@@ -1452,11 +1642,7 @@ namespace bluetooth_turnon.Services
                 try { _watcherDebounceTimer?.Dispose(); } catch { }
                 _watcherDebounceTimer = null;
             }
-            if (ongoing != null && !ongoing.IsCompleted)
-            {
-                _ = ongoing.ContinueWith(_ => { try { _disposeCts.Dispose(); } catch { } }, TaskScheduler.Default);
-            }
-            else
+            if (canDisposeCts)
             {
                 try { _disposeCts.Dispose(); } catch { }
             }

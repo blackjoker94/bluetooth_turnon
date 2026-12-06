@@ -69,7 +69,11 @@ namespace bluetooth_turnon
             if (string.IsNullOrEmpty(msg) || !_logWriterRunning) return;
             string masked = MaskAddress(msg);
             string entry = $"{DateTime.Now:HH:mm:ss.fff} [{level}] {masked}";
-            _logQueue.TryAdd(entry);
+            try
+            {
+                _logQueue.TryAdd(entry);
+            }
+            catch (InvalidOperationException) { }
         }
 
         public static void Log(BluetoothManager.LogLevel level, string msg)

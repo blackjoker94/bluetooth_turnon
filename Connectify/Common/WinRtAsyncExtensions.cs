@@ -21,17 +21,25 @@ namespace bluetooth_turnon
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             var ctr = RegisterCancellation(asyncOp, tcs, ct);
 
-            asyncOp.Completed = (info, status) =>
+            try
             {
-                HandleCompletedStatus(
-                    status,
-                    () => info.GetResults(),
-                    () => info.ErrorCode,
-                    tcs,
-                    ctr,
-                    ct,
-                    disposeResult: true);
-            };
+                asyncOp.Completed = (info, status) =>
+                {
+                    HandleCompletedStatus(
+                        status,
+                        () => info.GetResults(),
+                        () => info.ErrorCode,
+                        tcs,
+                        ctr,
+                        ct,
+                        disposeResult: true);
+                };
+            }
+            catch
+            {
+                try { ctr.Dispose(); } catch { }
+                throw;
+            }
             return tcs.Task;
         }
 
@@ -52,17 +60,25 @@ namespace bluetooth_turnon
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var ctr = RegisterCancellation(asyncAction, tcs, ct);
 
-            asyncAction.Completed = (info, status) =>
+            try
             {
-                HandleCompletedStatus(
-                    status,
-                    () => { info.GetResults(); return true; },
-                    () => info.ErrorCode,
-                    tcs,
-                    ctr,
-                    ct,
-                    disposeResult: false);
-            };
+                asyncAction.Completed = (info, status) =>
+                {
+                    HandleCompletedStatus(
+                        status,
+                        () => { info.GetResults(); return true; },
+                        () => info.ErrorCode,
+                        tcs,
+                        ctr,
+                        ct,
+                        disposeResult: false);
+                };
+            }
+            catch
+            {
+                try { ctr.Dispose(); } catch { }
+                throw;
+            }
             return tcs.Task;
         }
 

@@ -86,6 +86,25 @@ namespace bluetooth_turnon.Services
             }
         }
 
+        private void HandleDeviceDisconnectedIfCurrent(ulong address, CancellationTokenSource taskCts)
+        {
+            if (address == 0) return;
+            lock (_batteryRetryLock)
+            {
+                if (_disposed) return;
+                if (_deviceQueryCts.TryGetValue(address, out var current) && ReferenceEquals(current, taskCts))
+                {
+                    _inFlightBatteryQueries.Remove(address);
+                    _deviceQueryCts.Remove(address);
+                    try { current.Cancel(); } catch { }
+                    if (_batteryCache.TryGetValue(address, out var entry))
+                    {
+                        entry.ResetOnDisconnect();
+                    }
+                }
+            }
+        }
+
         public void HandleDeviceDisconnected(ulong address)
         {
             if (address == 0) return;
@@ -166,6 +185,24 @@ namespace bluetooth_turnon.Services
                 if (!NativeMethods.SetupDiOpenDeviceInfo(devInfoSet, instanceId, IntPtr.Zero, 0, ref devInfoData))
                     return null;
 
+                var isPresentKey = new NativeMethods.DEVPROPKEY
+                {
+                    fmtid = new Guid("540B947E-8B40-45BC-A8A2-6A0B894CBDA2"),
+                    pid = 5
+                };
+                uint presentPropType;
+                byte[] presentBuffer = new byte[4];
+                uint presentSize = (uint)presentBuffer.Length;
+                if (NativeMethods.SetupDiGetDevicePropertyW(
+                        devInfoSet, ref devInfoData, ref isPresentKey,
+                        out presentPropType, presentBuffer, presentSize, out presentSize, 0) &&
+                    presentPropType == 0x00000011 && // DEVPROP_TYPE_BOOLEAN
+                    presentSize >= 1 &&
+                    presentBuffer[0] == 0)
+                {
+                    return null;
+                }
+
                 var batteryPropertyKey = new NativeMethods.DEVPROPKEY
                 {
                     fmtid = new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"),
@@ -230,6 +267,7 @@ namespace bluetooth_turnon.Services
                     {
                         return directBattery;
                     }
+                    _pnpInstanceIdCache.TryRemove(addrUpper, out _);
                 }
 
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"    Battery PnP: searching for address '{addrUpper}'");
@@ -247,7 +285,7 @@ namespace bluetooth_turnon.Services
                         IntPtr.Zero, enumerator, IntPtr.Zero,
                         NativeMethods.DIGCF_PRESENT | NativeMethods.DIGCF_ALLCLASSES);
 
-                    if (devInfoSet == (IntPtr)(-1)) continue;
+                    if (devInfoSet == (IntPtr)(-1) || devInfoSet == IntPtr.Zero) continue;
 
                     try
                     {
@@ -315,7 +353,7 @@ namespace bluetooth_turnon.Services
                     ref bluetoothClassGuid, null, IntPtr.Zero,
                     NativeMethods.DIGCF_PRESENT);
 
-                if (fallbackDevInfoSet != (IntPtr)(-1))
+                if (fallbackDevInfoSet != (IntPtr)(-1) && fallbackDevInfoSet != IntPtr.Zero)
                 {
                     try
                     {
@@ -436,10 +474,16 @@ namespace bluetooth_turnon.Services
                     if (_isDeviceConnectedChecker != null)
                     {
                         bool? isConnected = await _isDeviceConnectedChecker(address, ct).ConfigureAwait(false);
+                        if (ct.IsCancellationRequested || _disposed) return;
+                        if (isConnected == false)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted: '{deviceName}' ({address:X12}) is disconnected.");
+                            HandleDeviceDisconnectedIfCurrent(address, queryCts);
+                            return;
+                        }
                         if (isConnected != true)
                         {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted: '{deviceName}' ({address:X12}) is not connected.");
-                            HandleDeviceDisconnected(address);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted: '{deviceName}' ({address:X12}) connection state unknown.");
                             return;
                         }
                     }
@@ -460,10 +504,16 @@ namespace bluetooth_turnon.Services
                             if (_isDeviceConnectedChecker != null)
                             {
                                 bool? stillConnected = await _isDeviceConnectedChecker(address, ct).ConfigureAwait(false);
+                                if (ct.IsCancellationRequested || _disposed) return;
+                                if (stillConnected == false)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted during Classic PnP wait: '{deviceName}' ({address:X12}) is disconnected.");
+                                    HandleDeviceDisconnectedIfCurrent(address, queryCts);
+                                    return;
+                                }
                                 if (stillConnected != true)
                                 {
-                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted during Classic PnP wait: '{deviceName}' ({address:X12}) is not connected.");
-                                    HandleDeviceDisconnected(address);
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted during Classic PnP wait: '{deviceName}' ({address:X12}) connection state unknown.");
                                     return;
                                 }
                             }
@@ -507,10 +557,16 @@ namespace bluetooth_turnon.Services
                     if (_isDeviceConnectedChecker != null)
                     {
                         bool? isConnected = await _isDeviceConnectedChecker(address, ct).ConfigureAwait(false);
+                        if (ct.IsCancellationRequested || _disposed) return;
+                        if (isConnected == false)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted before GATT: '{deviceName}' ({address:X12}) is disconnected.");
+                            HandleDeviceDisconnectedIfCurrent(address, queryCts);
+                            return;
+                        }
                         if (isConnected != true)
                         {
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted before GATT: '{deviceName}' ({address:X12}) is not connected.");
-                            HandleDeviceDisconnected(address);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Deferred battery query aborted before GATT: '{deviceName}' ({address:X12}) connection state unknown.");
                             return;
                         }
                     }
@@ -597,6 +653,16 @@ namespace bluetooth_turnon.Services
                 {
                     await Task.Delay(backoff, retryToken).ConfigureAwait(false);
                     if (retryToken.IsCancellationRequested || _disposed) return;
+
+                    if (_batteryCache.TryGetValue(address, out var entry))
+                    {
+                        var remaining = entry.NextAllowedRetryUtc - DateTime.UtcNow;
+                        if (remaining > TimeSpan.Zero && remaining <= TimeSpan.FromSeconds(2))
+                        {
+                            await Task.Delay(remaining + TimeSpan.FromMilliseconds(25), retryToken).ConfigureAwait(false);
+                            if (retryToken.IsCancellationRequested || _disposed) return;
+                        }
+                    }
 
                     bool shouldRetry = true;
                     if (_isDeviceConnectedChecker != null)

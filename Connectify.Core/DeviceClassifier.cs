@@ -154,7 +154,7 @@ namespace bluetooth_turnon
             string n = name.ToLowerInvariant();
 
             // ── Earbuds & In-Ear (evaluated before phone brands so "Pixel Buds", "OnePlus Buds", "FreeBuds" don't become Phone)
-            if (n.Contains("airpod")   || n.Contains("galaxy bud") || n.Contains(" buds") || n.Contains("buds ") ||
+            if (n.Contains("airpod")   || n.Contains("galaxy bud") || ContainsWord(n, "buds") ||
                 n.Contains("freebuds") || n.Contains("nothing ear")|| n.Contains("earbud")  ||
                 n.Contains("wf-")      || n.Contains("tws"))
                 return BluetoothDeviceType.Earbuds;
@@ -190,7 +190,13 @@ namespace bluetooth_turnon
             if (n.Contains("liberty") || n.Contains("jabra"))
                 return BluetoothDeviceType.Earbuds;
 
-            // ── Phones (evaluated after audio so phone brand buds don't collide)
+            // ── Smartwatch (evaluated before phone brands so "Pixel Watch", "OnePlus Watch", "Huawei Watch", "Redmi Watch", "Honor Band" don't become Phone)
+            if (n.Contains("watch")    || n.Contains("galaxy watch") || ContainsWord(n, "gear") ||
+                n.Contains("mi band")  || n.Contains("smart band")   || n.Contains("fitbit") ||
+                n.Contains("garmin")   || n.Contains("vivosmart")    || ContainsWord(n, "band"))
+                return BluetoothDeviceType.Smartwatch;
+
+            // ── Phones (evaluated after audio/watch so phone brand buds/watches don't collide)
             if (n.Contains("iphone")   || n.Contains("galaxy s") || n.Contains("galaxy a") ||
                 n.Contains("galaxy z") || n.Contains("pixel")    || n.Contains("oneplus")  ||
                 n.Contains("redmi")    || n.Contains("poco")     || n.Contains("realme")   ||
@@ -219,14 +225,8 @@ namespace bluetooth_turnon
 
             // ── Computers ────────────────────────────────────────────────────
             if (n.Contains("desktop") || n.Contains("laptop") || n.Contains("macbook") ||
-                n.Contains("surface") || n.Contains("pc "))
+                n.Contains("surface") || ContainsWord(n, "pc"))
                 return BluetoothDeviceType.Computer;
-
-            // ── Smartwatch ────────────────────────────────────────────────────
-            if (n.Contains("watch")    || n.Contains("galaxy watch") || n.Contains("gear") ||
-                n.Contains("mi band")  || n.Contains("smart band")   || n.Contains("fitbit") ||
-                n.Contains("garmin")   || n.Contains("vivosmart")    || ContainsWord(n, "band"))
-                return BluetoothDeviceType.Smartwatch;
 
             return BluetoothDeviceType.Unknown;
         }

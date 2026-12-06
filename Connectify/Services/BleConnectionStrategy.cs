@@ -139,9 +139,14 @@ namespace bluetooth_turnon.Services
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ConnectBleDeviceAsync failed for '{bleName}' ({address:X12}).");
                 return DeviceOperationResult.Failed($"Connection failed for '{bleName}' ({address:X12}).");
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return DeviceOperationResult.Cancelled();
+            }
+            catch (OperationCanceledException)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ConnectBleDeviceAsync timed out for {address:X12}.");
+                return DeviceOperationResult.TimedOut($"Connection timed out for {address:X12}.");
             }
             catch (Exception ex)
             {
@@ -257,7 +262,11 @@ namespace bluetooth_turnon.Services
                             }
                         }
                     }
-                    catch (OperationCanceledException) { throw; }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (OperationCanceledException)
+                    {
+                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  DisconnectBleDeviceAsync verify attempt {attempt}/5 timed out.");
+                    }
                     catch (Exception ex)
                     {
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  DisconnectBleDeviceAsync verify attempt {attempt} note: {ex.Message}");
@@ -267,9 +276,14 @@ namespace bluetooth_turnon.Services
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  DisconnectBleDeviceAsync failed for '{bleName}' ({address:X12}).");
                 return DeviceOperationResult.Failed($"Disconnect failed for '{bleName}' ({address:X12}).");
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return DeviceOperationResult.Cancelled();
+            }
+            catch (OperationCanceledException)
+            {
+                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  DisconnectBleDeviceAsync timed out for {address:X12}.");
+                return DeviceOperationResult.TimedOut($"Disconnect timed out for {address:X12}.");
             }
             catch (Exception ex)
             {

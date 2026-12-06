@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using InTheHand.Net.Bluetooth;
@@ -227,6 +228,7 @@ namespace bluetooth_turnon.Services
                     using (var client = new BluetoothClient())
                     {
                         var paired = client.PairedDevices;
+                        if (paired == null) return;
                         foreach (string name in names)
                         {
                             bool shouldDelete = false;
@@ -404,6 +406,89 @@ namespace bluetooth_turnon.Services
             return null;
         }
 
+        private static readonly HashSet<string> _knownBtAudioEndpointSuffixTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "stereo", "hands", "free", "ag", "audio", "a2dp", "hfp", "hsp", "headset", "headphones", "avrcp", "transport", "le", "mono"
+        };
+
+        private static readonly Regex _embeddedBtMacRegex = new Regex(@"(?:&|dev_)([0-9A-Fa-f]{12})(?:_|#|\\|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static bool IsFriendlyNameMatch(string friendlyName, string deviceName)
+        {
+            if (string.IsNullOrWhiteSpace(friendlyName) || string.IsNullOrWhiteSpace(deviceName))
+                return false;
+
+            if (string.Equals(friendlyName, deviceName, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            int searchStart = 0;
+            while (searchStart < friendlyName.Length)
+            {
+                int idx = friendlyName.IndexOf(deviceName, searchStart, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0)
+                    break;
+
+                bool validPrefix = idx == 0 ||
+                                   friendlyName[idx - 1] == '(' ||
+                                   (idx >= 2 && friendlyName[idx - 2] == '-' && friendlyName[idx - 1] == ' ');
+
+                if (validPrefix)
+                {
+                    int end = idx + deviceName.Length;
+                    if (end == friendlyName.Length || friendlyName[end] == ')')
+                    {
+                        return true;
+                    }
+
+                    if (friendlyName[end] == ' ')
+                    {
+                        int closeParen = friendlyName.IndexOf(')', end + 1);
+                        string suffix = closeParen >= 0
+                            ? friendlyName.Substring(end + 1, closeParen - (end + 1))
+                            : friendlyName.Substring(end + 1);
+
+                        var tokens = suffix.Split(new[] { ' ', '-' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (tokens.Length > 0 && tokens.All(t => _knownBtAudioEndpointSuffixTokens.Contains(t)))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                searchStart = idx + 1;
+            }
+
+            return false;
+        }
+
+        internal static bool IsBluetoothAdapterForAddress(string adapterDeviceId, string addrHex12)
+        {
+            if (string.IsNullOrWhiteSpace(adapterDeviceId))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(addrHex12) &&
+                adapterDeviceId.IndexOf(addrHex12, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            var matches = _embeddedBtMacRegex.Matches(adapterDeviceId);
+            if (matches.Count > 0)
+            {
+                for (int i = 0; i < matches.Count; i++)
+                {
+                    if (string.Equals(matches[i].Groups[1].Value, addrHex12, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            return adapterDeviceId.IndexOf("BTH", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   adapterDeviceId.IndexOf("BLUETOOTH", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static bool TryMatchBluetoothAudioEndpoint(
             IMMDevice endpoint,
             string addrHex12,
@@ -465,13 +550,9 @@ namespace bluetooth_turnon.Services
                                 if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero)
                                 {
                                     string fn = Marshal.PtrToStringUni(pv.pwszVal);
-                                    if (!string.IsNullOrEmpty(fn))
+                                    if (IsFriendlyNameMatch(fn, deviceName))
                                     {
-                                        if (string.Equals(fn, deviceName, StringComparison.OrdinalIgnoreCase) ||
-                                            fn.IndexOf($"({deviceName}", StringComparison.OrdinalIgnoreCase) >= 0)
-                                        {
-                                            matchedByName = true;
-                                        }
+                                        matchedByName = true;
                                     }
                                 }
                             }
@@ -616,9 +697,7 @@ namespace bluetooth_turnon.Services
                                 return false;
                             }
 
-                            bool isBtAdapter = adapterDeviceId.IndexOf(addrHex12, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                               adapterDeviceId.IndexOf("BTH", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                               adapterDeviceId.IndexOf("BLUETOOTH", StringComparison.OrdinalIgnoreCase) >= 0;
+                            bool isBtAdapter = IsBluetoothAdapterForAddress(adapterDeviceId, addrHex12);
                             if (!isBtAdapter)
                             {
                                 if (logDiagnostics)
@@ -978,7 +1057,7 @@ namespace bluetooth_turnon.Services
             }
         }
 
-        private static bool IsAudioConnectionEstablished(
+        internal static bool IsAudioConnectionEstablished(
             BluetoothDeviceInfo device,
             ulong address,
             string targetDeviceName,
@@ -1080,7 +1159,7 @@ namespace bluetooth_turnon.Services
 
                     string targetDeviceName = device.DeviceName ?? (name ?? "Audio Device");
                     device.Refresh();
-                    if (device.Connected || GetBluetoothAudioEndpointState(address, targetDeviceName) == BtAudioEndpointState.Active)
+                    if (IsAudioConnectionEstablished(device, address, targetDeviceName, out _))
                     {
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetDeviceName}' is already connected.");
                         return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected.");
@@ -1249,6 +1328,10 @@ namespace bluetooth_turnon.Services
                     _progressNotifier?.Invoke(address, "Reconnecting Bluetooth...");
 
                     bool resetOk = await _radioService.ManualResetBluetoothAsync(ct).ConfigureAwait(false);
+                    if (ct.IsCancellationRequested || _radioService.UserRequestedAdapterOff)
+                    {
+                        return DeviceOperationResult.Cancelled("User requested adapter OFF or cancelled during radio bounce.");
+                    }
                     if (!resetOk) return DeviceOperationResult.Failed("Bluetooth radio reset failed.");
 
                     await Task.Delay(1500, ct).ConfigureAwait(false);
@@ -1308,7 +1391,7 @@ namespace bluetooth_turnon.Services
                     string targetName = device.DeviceName ?? (name ?? "Audio Device");
                     device.Refresh();
                     bool initiallyActiveAudio = GetBluetoothAudioEndpointState(address, targetName) == BtAudioEndpointState.Active;
-                    if (!device.Connected && !initiallyActiveAudio)
+                    if (!device.Connected && !initiallyActiveAudio && !await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false))
                     {
                         _batteryService?.HandleDeviceDisconnected(address);
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  ClassicAudio: '{targetName}' is already disconnected.");
@@ -1356,13 +1439,15 @@ namespace bluetooth_turnon.Services
                         {
                             device.Refresh();
                             bool activeAudio = GetBluetoothAudioEndpointState(address, targetName) == BtAudioEndpointState.Active;
-                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt}/5: Connected={device.Connected}, ActiveAudio={activeAudio}");
-                            if (!device.Connected && !activeAudio)
+                            bool winRtConnected = !device.Connected && !activeAudio && await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false);
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt}/5: Connected={device.Connected}, ActiveAudio={activeAudio}, WinRtConnected={winRtConnected}");
+                            if (!device.Connected && !activeAudio && !winRtConnected)
                             {
                                 disconnected = true;
                                 break;
                             }
                         }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                         catch (Exception ex)
                         {
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  Disconnection verify attempt {attempt} exception: {ex.Message}");
@@ -1370,7 +1455,8 @@ namespace bluetooth_turnon.Services
                     }
 
                     bool finalActiveAudio = GetBluetoothAudioEndpointState(address, targetName) == BtAudioEndpointState.Active;
-                    if (disconnected || (!device.Connected && !finalActiveAudio))
+                    bool finalWinRtConnected = !disconnected && !device.Connected && !finalActiveAudio && await ConnectionService.IsWinRtClassicConnectedAsync(address, ct).ConfigureAwait(false);
+                    if (disconnected || (!device.Connected && !finalActiveAudio && !finalWinRtConnected))
                     {
                         _batteryService?.HandleDeviceDisconnected(address);
                         AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetName}' disconnected successfully.");
