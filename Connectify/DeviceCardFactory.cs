@@ -43,7 +43,8 @@ namespace bluetooth_turnon
             Font typeFont,
             Font batteryFont,
             Func<string, string, Image> iconLoader,
-            Action<DeviceCardView> onCardClick)
+            Action<DeviceCardView> onCardClick,
+            Action<DeviceCardView, Point> onCardRightClick = null)
         {
             var view = new DeviceCardView
             {
@@ -109,7 +110,7 @@ namespace bluetooth_turnon
                 TextAlign = ContentAlignment.BottomLeft,
                 BackColor = Color.Transparent,
                 Location = new Point(74, 10),
-                Size = new Size(batteryColX - 74 - 6, 26),
+                Size = new Size(Math.Max(40, batteryColX - 74 - 6), 26),
                 Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
@@ -165,6 +166,7 @@ namespace bluetooth_turnon
 
             EventHandler onEnter = (s, e) =>
             {
+                if (card.IsDisposed || iconPanel.IsDisposed) return;
                 view.IsHovered = true;
                 card.BackColor = view.HoverBgColor;
                 iconPanel.BackColor = view.HoverBgColor;
@@ -172,6 +174,7 @@ namespace bluetooth_turnon
 
             EventHandler onLeave = (s, e) =>
             {
+                if (card.IsDisposed || iconPanel.IsDisposed) return;
                 Point pt = card.PointToClient(Cursor.Position);
                 if (!card.ClientRectangle.Contains(pt))
                 {
@@ -183,7 +186,16 @@ namespace bluetooth_turnon
 
             EventHandler onClick = (s, e) =>
             {
+                if (card.IsDisposed) return;
                 onCardClick?.Invoke(view);
+            };
+
+            MouseEventHandler onMouseUp = (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right && !card.IsDisposed)
+                {
+                    onCardRightClick?.Invoke(view, Cursor.Position);
+                }
             };
 
             var controls = new Control[] { card, iconPanel, iconBox, nameLabel, typeLabel, batteryBox, batteryLabel };
@@ -192,6 +204,7 @@ namespace bluetooth_turnon
                 ctrl.MouseEnter += onEnter;
                 ctrl.MouseLeave += onLeave;
                 ctrl.Click += onClick;
+                ctrl.MouseUp += onMouseUp;
             }
 
             card.Controls.Add(iconPanel);
@@ -284,7 +297,7 @@ namespace bluetooth_turnon
             if (view.Card.Width != cardWidth || view.Card.Height != cardHeight)
             {
                 view.Card.Size = new Size(cardWidth, cardHeight);
-                view.NameLabel.Width = batteryColX - 74 - 6;
+                view.NameLabel.Width = Math.Max(40, batteryColX - 74 - 6);
                 view.BatteryBox.Location = new Point(batteryColX, (cardHeight - 28) / 2);
                 view.BatteryLabel.Location = new Point(batteryColX + 32, (cardHeight - 20) / 2);
             }

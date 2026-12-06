@@ -368,7 +368,7 @@ namespace bluetooth_turnon
                 {
                     _ = Task.Run(() =>
                     {
-                        if (!_disposed && !_disposeCts.IsCancellationRequested)
+                        if (!_disposed)
                         {
                             ClassicAudioConnectionStrategy.RecoverPendingProfileRestores(_radioService);
                         }
@@ -467,7 +467,7 @@ namespace bluetooth_turnon
 
         internal async Task<bool?> ForceRefreshAdapterStateAsync(CancellationToken ct = default)
         {
-            if (_radioService.BluetoothRadio == null || _radioService.BluetoothRadio.State == Windows.Devices.Radios.RadioState.Unknown)
+            if (RadioService.TryGetRadioState(_radioService.BluetoothRadio) == Windows.Devices.Radios.RadioState.Unknown)
             {
                 await _radioService.GetBluetoothRadioAsync(ct, forceRefresh: true).ConfigureAwait(false);
             }
@@ -547,6 +547,11 @@ namespace bluetooth_turnon
         internal async Task<DeviceOperationResult> DisconnectDeviceWithResultAsync(ulong address, CancellationToken ct = default)
         {
             return await _connectionService.DisconnectDeviceWithResultAsync(address, ct).ConfigureAwait(false);
+        }
+
+        internal async Task<DeviceOperationResult> UnpairDeviceWithResultAsync(ulong address, CancellationToken ct = default)
+        {
+            return await _connectionService.UnpairDeviceWithResultAsync(address, ct).ConfigureAwait(false);
         }
 
         public void CancelDeviceOperations(bool userRequestedAdapterOff = false)

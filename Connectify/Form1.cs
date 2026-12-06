@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using bluetooth_turnon.Services;
 using Microsoft.Win32;
 using Timer = System.Windows.Forms.Timer;
 
@@ -46,8 +48,23 @@ namespace bluetooth_turnon
 
         private NotifyIcon _trayIcon;
         private ContextMenuStrip _trayMenu;
+        private ContextMenuStrip _cardContextMenu;
         private Timer _refreshTimer;
         private Timer _deviceChangeDebounceTimer;
+
+        private readonly UserPreferencesStore _preferences = new UserPreferencesStore();
+        private readonly LowBatteryAlertPolicy _lowBatteryPolicy = new LowBatteryAlertPolicy();
+        private IReadOnlyList<DeviceInfo> _lastDevicesSnapshot = Array.Empty<DeviceInfo>();
+        private Icon _dynamicTrayIcon;
+        private int? _lastTrayBadgeLevel;
+        private bool _hotkeyRegistered;
+        private IntPtr _registeredHotkeyHwnd = IntPtr.Zero;
+        private bool _powerEventsSubscribed;
+        private bool _isRefreshingTrayState;
+        private bool _trayRefreshPending;
+        private bool _startupAutoConnectRan;
+        private bool _autoConnectPending;
+        private readonly SemaphoreSlim _autoConnectSemaphore = new SemaphoreSlim(1, 1);
 
         private AdapterUiState _currentUiState = AdapterUiState.NoAdapter;
         private bool _needsRefreshOnRestore = false;
@@ -194,7 +211,7 @@ namespace bluetooth_turnon
             if (asyncFunc == null || IsDisposed || Disposing || _cts.IsCancellationRequested)
                 return Task.CompletedTask;
 
-            var tcs = new TaskCompletionSource<bool>();
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             CancellationTokenRegistration ctsReg = default;
             if (!_cts.IsCancellationRequested)
@@ -208,7 +225,7 @@ namespace bluetooth_turnon
 
             Action cleanup = () =>
             {
-                ctsReg.Dispose();
+                try { ctsReg.Dispose(); } catch { }
             };
 
             Action wrappedAction = async () =>
@@ -344,6 +361,7 @@ namespace bluetooth_turnon
         private static readonly Font CardNameFont    = new Font("Segoe UI", 10F, FontStyle.Regular);
         private static readonly Font CardTypeFont    = new Font("Segoe UI", 8F);
         private static readonly Font CardBatteryFont = new Font("Segoe UI", 8F, FontStyle.Bold);
+        private static readonly Font TrayBoldFont    = new Font("Segoe UI", 9F, FontStyle.Bold);
 
         public main()
         {
@@ -367,6 +385,11 @@ namespace bluetooth_turnon
             base.OnHandleCreated(e);
             BluetoothManager.Log($"[Form Handle] OnHandleCreated: Handle=0x{this.Handle.ToInt64():X}");
 
+            if (_isLoaded && _preferences.GlobalHotkeyEnabled && !_cts.IsCancellationRequested && !IsDisposed)
+            {
+                RegisterGlobalHotkey();
+            }
+
             // Pitfall: During handle recreation, IsHandleCreated is briefly false and refreshes skip.
             // Queue a fresh refresh once the new handle is established.
             if (_isLoaded && !_cts.IsCancellationRequested && !IsDisposed)
@@ -378,10 +401,61 @@ namespace bluetooth_turnon
         protected override void OnHandleDestroyed(EventArgs e)
         {
             BluetoothManager.Log($"[Form Handle] OnHandleDestroyed: Handle destroyed (recreating={this.RecreatingHandle})");
+            UnregisterGlobalHotkey();
             base.OnHandleDestroyed(e);
             // CRITICAL: Do NOT cancel _cts here (Fix Issue #26).
             // HandleDestroyed fires on handle recreation (e.g. flipping ShowInTaskbar, DPI changes, style changes).
             // _cts is only cancelled on actual application exit / non-user form closing.
+        }
+
+        private void RegisterGlobalHotkey()
+        {
+            if (_hotkeyRegistered || !_preferences.GlobalHotkeyEnabled || !IsHandleCreated || IsDisposed)
+                return;
+
+            try
+            {
+                IntPtr hwnd = this.Handle;
+                bool ok = ShellNativeMethods.RegisterHotKey(
+                    hwnd,
+                    ShellNativeMethods.HOTKEY_ID_TOGGLE_WINDOW,
+                    ShellNativeMethods.MOD_CONTROL | ShellNativeMethods.MOD_ALT | ShellNativeMethods.MOD_NOREPEAT,
+                    ShellNativeMethods.VK_B);
+
+                if (ok)
+                {
+                    _hotkeyRegistered = true;
+                    _registeredHotkeyHwnd = hwnd;
+                }
+                else
+                {
+                    _hotkeyRegistered = false;
+                    _registeredHotkeyHwnd = IntPtr.Zero;
+                    BluetoothManager.Log("Global hotkey Ctrl+Alt+B registration failed (already in use by another app).");
+                }
+            }
+            catch (Exception ex)
+            {
+                _hotkeyRegistered = false;
+                _registeredHotkeyHwnd = IntPtr.Zero;
+                BluetoothManager.Log($"RegisterGlobalHotkey exception: {ex.Message}");
+            }
+        }
+
+        private void UnregisterGlobalHotkey()
+        {
+            if (!_hotkeyRegistered && _registeredHotkeyHwnd == IntPtr.Zero) return;
+            IntPtr hwnd = _registeredHotkeyHwnd;
+            _registeredHotkeyHwnd = IntPtr.Zero;
+            _hotkeyRegistered = false;
+            try
+            {
+                if (hwnd != IntPtr.Zero)
+                {
+                    ShellNativeMethods.UnregisterHotKey(hwnd, ShellNativeMethods.HOTKEY_ID_TOGGLE_WINDOW);
+                }
+            }
+            catch { }
         }
 
 
@@ -433,7 +507,27 @@ namespace bluetooth_turnon
                 return;
 
             _needsRefreshOnRestore = false;
-            _ = RefreshDevicesIfIdleAsync(force: true);
+            if (_currentUiState == AdapterUiState.NoAdapter)
+            {
+                _ = RestoreRefreshAsync();
+            }
+            else
+            {
+                _ = RefreshDevicesIfIdleAsync(force: true);
+            }
+        }
+
+        private async Task RestoreRefreshAsync()
+        {
+            try
+            {
+                await RefreshAdapterStateCoreAsync(forceRefresh: true);
+                await RefreshDevicesIfIdleAsync(force: true);
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"RestoreRefreshAsync exception: {ex.Message}");
+            }
         }
 
         private const int WM_DEVICECHANGE = 0x0219;
@@ -446,6 +540,22 @@ namespace bluetooth_turnon
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
+            if (m.Msg == ShellNativeMethods.WM_HOTKEY &&
+                m.WParam.ToInt64() == ShellNativeMethods.HOTKEY_ID_TOGGLE_WINDOW &&
+                !_cts.IsCancellationRequested &&
+                !IsDisposed)
+            {
+                if (IsAppVisible && Form.ActiveForm == this)
+                {
+                    this.Hide();
+                }
+                else
+                {
+                    ShowAndActivate();
+                }
+                return;
+            }
+
             if (m.Msg == WM_DEVICECHANGE && !_cts.IsCancellationRequested && !IsDisposed && IsHandleCreated)
             {
                 long wParam = m.WParam.ToInt64();
@@ -509,31 +619,7 @@ namespace bluetooth_turnon
             {
                 // Setup NotifyIcon
                 _trayMenu = new ContextMenuStrip();
-                _trayMenu.Items.Add("Show", null, (s, ev) => ShowAndActivate());
-                
-                var startupMenuItem = new ToolStripMenuItem("Start with Windows");
-                startupMenuItem.CheckOnClick = true;
-                startupMenuItem.Checked = IsStartupEnabled();
-                startupMenuItem.CheckedChanged += (s, ev) => SetStartup(startupMenuItem.Checked);
-                _trayMenu.Items.Add(startupMenuItem);
-
-                var autoBounceMenuItem = new ToolStripMenuItem("Allow automatic radio bounce");
-                autoBounceMenuItem.CheckOnClick = true;
-                autoBounceMenuItem.Checked = _devicePresenter != null ? _devicePresenter.AllowAutomaticRadioBounce : BluetoothManager.AllowAutomaticRadioBounce;
-                autoBounceMenuItem.CheckedChanged += (s, ev) =>
-                {
-                    if (_devicePresenter != null) _devicePresenter.AllowAutomaticRadioBounce = autoBounceMenuItem.Checked;
-                    else BluetoothManager.AllowAutomaticRadioBounce = autoBounceMenuItem.Checked;
-                };
-                _trayMenu.Items.Add(autoBounceMenuItem);
-
-                _trayMenu.Items.Add("Reset Bluetooth (disconnects other devices)", null, async (s, ev) =>
-                {
-                    await ResetBluetoothWithConfirmationAsync();
-                });
-
-                _trayMenu.Items.Add(new ToolStripSeparator());
-                _trayMenu.Items.Add("Exit", null, (s, ev) => { Application.Exit(); });
+                _trayMenu.Opening += (s, ev) => RebuildTrayMenu();
 
                 _trayIcon = new NotifyIcon();
                 _trayIcon.Text = "Connectify";
@@ -541,6 +627,7 @@ namespace bluetooth_turnon
                 _trayIcon.ContextMenuStrip = _trayMenu;
                 _trayIcon.Visible = true;
                 _trayIcon.DoubleClick += (s, ev) => ShowAndActivate();
+                RebuildTrayMenu();
 
                 // Setup Refresh Timer
                 _refreshTimer = new Timer();
@@ -552,6 +639,10 @@ namespace bluetooth_turnon
                         if (!IsAppVisible)
                         {
                             _needsRefreshOnRestore = true;
+                            if (_currentUiState == AdapterUiState.Enabled)
+                            {
+                                await RefreshTrayStateInBackgroundAsync();
+                            }
                             return;
                         }
 
@@ -570,6 +661,13 @@ namespace bluetooth_turnon
 
                 // Enable DoubleBuffered on child scroll panel to prevent GDI repaint flicker
                 SetDoubleBuffered(panelDeviceList);
+                panelDeviceList.MouseUp += (s, ev) =>
+                {
+                    if (ev.Button == MouseButtons.Right && !panelDeviceList.IsDisposed)
+                    {
+                        ShowEmptyAreaContextMenu(Cursor.Position);
+                    }
+                };
 
                 labelDevicesHeader.Text = "PAIRED DEVICES";
                 labelFooter.Text = "Connectify  v2.0.3";
@@ -589,6 +687,10 @@ namespace bluetooth_turnon
                 };
                 panelDeviceList.SizeChanged += (s, ev) => LayoutDeviceCardsForCurrentSize();
 
+                RegisterGlobalHotkey();
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
+                _powerEventsSubscribed = true;
+
                 // Run tracked startup recovery before querying adapter/device state so load never races recovery
                 await _bluetoothManager.InitializeAsync(_cts.Token);
 
@@ -597,6 +699,12 @@ namespace bluetooth_turnon
 
                 // Load devices initially
                 await RefreshDevicesAsync(force: true);
+
+                _startupAutoConnectRan = true;
+                if (_currentUiState == AdapterUiState.Enabled && !_cts.IsCancellationRequested && !IsDisposed)
+                {
+                    _ = TriggerAutoConnectAsync("startup");
+                }
             }
             catch (Exception ex)
             {
@@ -643,11 +751,13 @@ namespace bluetooth_turnon
 
                 if (_devicePresenter != null)
                 {
-                    var checkResult = await _devicePresenter.CheckConnectedPeripheralsAsync(0).ConfigureAwait(true);
+                    var checkResult = await _devicePresenter.CheckConnectedPeripheralsAsync(0, _cts.Token).ConfigureAwait(true);
                     hasPeripherals = checkResult.hasPeripherals;
                     hidName = checkResult.name;
                     hidType = checkResult.type;
                 }
+
+                if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested) return;
 
                 if (hasPeripherals)
                 {
@@ -673,6 +783,8 @@ namespace bluetooth_turnon
                     if (confirm != DialogResult.Yes) return;
                 }
 
+                if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested) return;
+
                 if (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress)
                 {
                     MessageBox.Show("A Bluetooth reset is already in progress.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -681,9 +793,9 @@ namespace bluetooth_turnon
 
                 SetUiState(AdapterUiState.Reconnecting);
                 bool resetOk = _devicePresenter != null
-                    ? await _devicePresenter.ManualResetBluetoothAsync()
-                    : (_bluetoothManager != null ? await _bluetoothManager.ManualResetBluetoothAsync() : false);
-                if (!this.IsDisposed && this.IsHandleCreated)
+                    ? await _devicePresenter.ManualResetBluetoothAsync(_cts.Token)
+                    : (_bluetoothManager != null ? await _bluetoothManager.ManualResetBluetoothAsync(_cts.Token) : false);
+                if (!this.IsDisposed && !this.Disposing && this.IsHandleCreated && !_cts.IsCancellationRequested)
                 {
                     if (!resetOk)
                     {
@@ -692,6 +804,13 @@ namespace bluetooth_turnon
                     await RefreshAdapterStateAsync();
                     await RefreshDevicesIfIdleAsync(force: true);
                 }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"ResetBluetoothWithConfirmationAsync exception: {ex.Message}");
             }
             finally
             {
@@ -721,6 +840,7 @@ namespace bluetooth_turnon
                 {
                     on_off.Enabled = true;
                 }
+                UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
                 return;
             }
 
@@ -751,6 +871,10 @@ namespace bluetooth_turnon
                     _refreshPending = false;
                     _forceRefreshPending = false;
                     ClearCardFeedbackHolds();
+                    if (!_isTogglingAdapter)
+                    {
+                        _devicePresenter?.CancelAllOperations(userRequestedAdapterOff: false);
+                    }
                     SetUiState(AdapterUiState.Disabled);
                     if (!_isTogglingAdapter)
                     {
@@ -768,6 +892,10 @@ namespace bluetooth_turnon
                     _refreshPending = false;
                     _forceRefreshPending = false;
                     ClearCardFeedbackHolds();
+                    if (!_isTogglingAdapter)
+                    {
+                        _devicePresenter?.CancelAllOperations(userRequestedAdapterOff: false);
+                    }
                     SetUiState(AdapterUiState.NoAdapter);
                     on_off.Enabled = false;
                     on_off.Checked = false;
@@ -781,10 +909,24 @@ namespace bluetooth_turnon
                 _isUpdatingUiFromState = false;
             }
 
+            if (isEnabled == true)
+            {
+                UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+            }
+            else
+            {
+                _lowBatteryPolicy.MarkAllDisconnected();
+                UpdateTrayVisualsAndAlerts(Array.Empty<DeviceInfo>());
+            }
+
             if (shouldRefreshDevices)
             {
                 _bluetoothManager.InvalidateDeviceSnapshotCache();
                 _ = RefreshDevicesIfIdleAsync(force: true);
+                if (previousState != AdapterUiState.Enabled && _startupAutoConnectRan)
+                {
+                    _ = TriggerAutoConnectAsync("adapter enabled", initialDelayMs: 1500);
+                }
             }
         }
 
@@ -815,14 +957,19 @@ namespace bluetooth_turnon
 
         private void BluetoothManager_AdapterStateChanged(object sender, AdapterStateChangedEventArgs e)
         {
-            ApplyAdapterStateToUi(e.IsEnabled);
+            ApplyAdapterStateToUi(e?.IsEnabled);
         }
 
         private async void on_off_CheckedChanged(object sender, Bunifu.UI.WinForms.BunifuToggleSwitch.CheckedChangedEventArgs e)
         {
-            if (_isUpdatingUiFromState) return;
+            if (_isUpdatingUiFromState || _isTogglingAdapter || IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+            await SetAdapterStateFromUiAsync(e.Checked);
+        }
 
-            bool targetState = e.Checked;
+        private async Task SetAdapterStateFromUiAsync(bool targetState)
+        {
+            if (_isTogglingAdapter || IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+
             if (!targetState)
             {
                 unchecked { ++_refreshGeneration; }
@@ -847,8 +994,11 @@ namespace bluetooth_turnon
 
                 // Temporary visual feedback (Fix Issue #29: typed UI state)
                 SetUiState(targetState ? AdapterUiState.TurningOn : AdapterUiState.TurningOff);
+                UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
 
-                bool success = await _bluetoothManager.SetAdapterStateAsync(targetState);
+                bool success = await _bluetoothManager.SetAdapterStateAsync(targetState, _cts.Token);
+                if (IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+
                 if (!success)
                 {
                     // Revert and refresh from actual hardware state if toggle failed
@@ -866,7 +1016,9 @@ namespace bluetooth_turnon
                     if (targetState)
                     {
                         // Adapter just turned on — refresh device list
+                        _bluetoothManager.InvalidateDeviceSnapshotCache();
                         await RefreshDevicesAsync(force: true);
+                        _ = TriggerAutoConnectAsync("adapter toggled on", initialDelayMs: 1500);
                     }
                     else
                     {
@@ -878,15 +1030,16 @@ namespace bluetooth_turnon
             }
             catch (Exception ex)
             {
-                BluetoothManager.Log($"on_off_CheckedChanged exception: {ex}");
+                BluetoothManager.Log($"SetAdapterStateFromUiAsync exception: {ex}");
             }
             finally
             {
                 _isTogglingAdapter = false;
                 // Re-enable toggle switch unless adapter is absent (Fix Issue #29: typed UI state)
-                if (_currentUiState != AdapterUiState.NoAdapter && !_isUpdatingUiFromState)
+                if (!IsDisposed && !Disposing && !on_off.IsDisposed && _currentUiState != AdapterUiState.NoAdapter && !_isUpdatingUiFromState)
                 {
                     on_off.Enabled = true;
+                    on_off.Invalidate();
                 }
             }
         }
@@ -931,8 +1084,13 @@ namespace bluetooth_turnon
 
             if (!IsAppVisible)
             {
-                // Pause rebuilds and heavy queries while hidden or minimized to tray (Fix Issue #30)
+                // Pause rebuilds while hidden or minimized to tray (Fix Issue #30),
+                // but still keep tray tooltip/badge/alerts fresh when adapter is enabled.
                 _needsRefreshOnRestore = true;
+                if (_currentUiState == AdapterUiState.Enabled && !_isRefreshingDevices)
+                {
+                    await RefreshTrayStateInBackgroundAsync();
+                }
                 return;
             }
 
@@ -992,8 +1150,13 @@ namespace bluetooth_turnon
 
             if (!IsAppVisible)
             {
-                // Pause rebuilds and heavy queries while hidden or minimized to tray (Fix Issue #30)
+                // Pause rebuilds while hidden or minimized to tray (Fix Issue #30),
+                // but still keep tray tooltip/badge/alerts fresh when adapter is enabled.
                 _needsRefreshOnRestore = true;
+                if (_currentUiState == AdapterUiState.Enabled && !_isRefreshingDevices)
+                {
+                    await RefreshTrayStateInBackgroundAsync();
+                }
                 return;
             }
 
@@ -1059,6 +1222,13 @@ namespace bluetooth_turnon
                             BuildDeviceCards(devices, currentForce);
                         }
                     }
+
+                    if (!IsAppVisible && _refreshPending)
+                    {
+                        _needsRefreshOnRestore = true;
+                        _refreshPending = false;
+                        break;
+                    }
                 } while (_refreshPending && !_cts.IsCancellationRequested && !this.IsDisposed);
             }
             finally
@@ -1074,6 +1244,11 @@ namespace bluetooth_turnon
         private void UpdateOperationFeedback(ulong address, string text, Color color, Label originalLabel = null)
         {
             if (this.IsDisposed || !this.IsHandleCreated) return;
+            if (CheckInvokeRequired())
+            {
+                SafeBeginInvoke(() => UpdateOperationFeedback(address, text, color, originalLabel));
+                return;
+            }
 
             if (originalLabel != null && !originalLabel.IsDisposed)
             {
@@ -1128,6 +1303,8 @@ namespace bluetooth_turnon
 
             if (this.IsDisposed || !this.IsHandleCreated) return;
 
+            UpdateTrayVisualsAndAlerts(devices);
+
             panelDeviceList.SuspendLayout();
             try
             {
@@ -1161,6 +1338,13 @@ namespace bluetooth_turnon
                             Size = new Size(panelDeviceList.ClientSize.Width, 80),
                             Location = new Point(0, 20),
                             BackColor = Color.Transparent
+                        };
+                        _emptyLabel.MouseUp += (s, ev) =>
+                        {
+                            if (ev.Button == MouseButtons.Right && !_emptyLabel.IsDisposed)
+                            {
+                                ShowEmptyAreaContextMenu(Cursor.Position);
+                            }
                         };
                         panelDeviceList.Controls.Add(_emptyLabel);
                     }
@@ -1238,9 +1422,10 @@ namespace bluetooth_turnon
                         inFlightColor = hold.Color;
                     }
 
+                    bool isAutoConnect = _preferences.IsAutoConnectEnabled(device.Address);
                     string typeLabelText = device.IsConnected
-                        ? $"Connected  \u2022  {(device.BatteryPercent.HasValue ? GetCompactDeviceTypeLabel(device.DeviceType) : GetDeviceTypeLabel(device.DeviceType))}"
-                        : GetDeviceTypeLabel(device.DeviceType);
+                        ? $"Connected  \u2022  {(isAutoConnect ? "Auto  \u2022  " : "")}{(device.BatteryPercent.HasValue ? GetCompactDeviceTypeLabel(device.DeviceType) : GetDeviceTypeLabel(device.DeviceType))}"
+                        : (isAutoConnect ? $"{GetDeviceTypeLabel(device.DeviceType)}  \u2022  Auto" : GetDeviceTypeLabel(device.DeviceType));
                     Color typeLabelColor = device.IsConnected
                         ? Color.FromArgb(220, accentColor.R, accentColor.G, accentColor.B)
                         : Color.FromArgb(100, 100, 110);
@@ -1288,7 +1473,8 @@ namespace bluetooth_turnon
                             CardTypeFont,
                             CardBatteryFont,
                             LoadCachedIcon,
-                            OnCardClick);
+                            OnCardClick,
+                            OnCardRightClick);
 
                         _cardViews[device.Address] = newView;
                         panelDeviceList.Controls.Add(newView.Card);
@@ -1451,98 +1637,789 @@ namespace bluetooth_turnon
 
         private async void OnCardClick(DeviceCardView view)
         {
-            if (this.IsDisposed || !this.IsHandleCreated || view == null || view.Card.IsDisposed)
+            if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested || view == null || view.Card.IsDisposed)
+                return;
+
+            await TriggerDeviceToggleAsync(view.BoundDevice, view);
+        }
+
+        private async Task TriggerDeviceToggleAsync(DeviceInfo device, DeviceCardView view)
+        {
+            if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested || device == null)
+                return;
+
+            try
+            {
+                ulong addr = device.Address;
+                if (_cardFeedbackHolds.ContainsKey(addr) || _devicePresenter.TryGetInFlightStatus(addr, out _, out _))
+                {
+                    return;
+                }
+
+                Label targetLabel = (view != null && view.TypeLabel != null && !view.TypeLabel.IsDisposed) ? view.TypeLabel : null;
+                bool userIntentConnect = !device.IsConnected;
+                BluetoothManager.Log($"User clicked device '{device.Name}' ({addr:X12}), requestedAction={(userIntentConnect ? "Connect" : "Disconnect")}");
+
+                // Immediate visual feedback upon click (Fix Issue #12)
+                UpdateOperationFeedback(addr, userIntentConnect ? "Connecting..." : "Disconnecting...", Color.FromArgb(255, 190, 50), targetLabel);
+
+                DeviceOperationResult result = await _devicePresenter.ExecuteDeviceToggleAsync(
+                    device,
+                    _cts.Token,
+                    (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor, targetLabel)
+                );
+
+                if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested) return;
+
+                if (result.Status == DeviceOperationStatus.Cancelled)
+                {
+                    if (result.Message == "Operation already in flight" ||
+                        _isTogglingAdapter ||
+                        _cts.IsCancellationRequested ||
+                        _currentUiState != AdapterUiState.Enabled)
+                    {
+                        // Duplicate click or cancelled due to adapter toggle/off/shutdown;
+                        // do not probe radio state mid-toggle or overwrite TurningOff/Disabled state.
+                        return;
+                    }
+
+                    try
+                    {
+                        await RefreshDevicesOrTrayAfterActionAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        BluetoothManager.Log($"OnCardClick cancelled refresh exception: {ex.Message}");
+                    }
+                    return;
+                }
+
+                bool holdCancelled = false;
+                if (!_cts.IsCancellationRequested &&
+                    TryGetPostOperationFeedback(result, device, userIntentConnect, out string feedbackText, out Color feedbackColor, out int holdMs))
+                {
+                    using (var holdCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                    {
+                        long holdToken = ++_nextFeedbackHoldToken;
+                        _cardFeedbackHolds[addr] = new CardFeedbackHold(holdToken, feedbackText, feedbackColor, holdCts);
+
+                        if (!string.IsNullOrEmpty(feedbackText))
+                        {
+                            UpdateOperationFeedback(addr, feedbackText, feedbackColor, (targetLabel != null && !targetLabel.IsDisposed) ? targetLabel : null);
+                        }
+
+                        try
+                        {
+                            await Task.Delay(holdMs, holdCts.Token);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            holdCancelled = true;
+                        }
+                        finally
+                        {
+                            if (_cardFeedbackHolds.TryGetValue(addr, out var existingHold) && existingHold.Token == holdToken)
+                            {
+                                _cardFeedbackHolds.Remove(addr);
+                            }
+                        }
+                    }
+                }
+
+                if (!holdCancelled && !_isTogglingAdapter && !this.IsDisposed && !this.Disposing && this.IsHandleCreated && !_cts.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await RefreshAdapterStateAsync();
+                        await RefreshDevicesOrTrayAfterActionAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        BluetoothManager.Log($"OnCardClick refresh exception: {ex.Message}");
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"TriggerDeviceToggleAsync exception: {ex.Message}");
+            }
+        }
+
+        private async Task RefreshDevicesOrTrayAfterActionAsync()
+        {
+            _bluetoothManager.InvalidateDeviceSnapshotCache();
+            if (IsAppVisible)
+            {
+                await RefreshDevicesIfIdleAsync(force: true);
+            }
+            else if (_currentUiState == AdapterUiState.Enabled)
+            {
+                _needsRefreshOnRestore = true;
+                await RefreshTrayStateInBackgroundAsync();
+            }
+        }
+
+        private static void ClearAndDisposeItems(ToolStripItemCollection collection)
+        {
+            if (collection == null || collection.Count == 0) return;
+
+            var items = new ToolStripItem[collection.Count];
+            collection.CopyTo(items, 0);
+            collection.Clear();
+
+            for (int i = 0; i < items.Length; i++)
+            {
+                var item = items[i];
+                if (item == null) continue;
+                if (item is ToolStripDropDownItem dropDown)
+                {
+                    try { ClearAndDisposeItems(dropDown.DropDownItems); } catch { }
+                }
+                try { item.Dispose(); } catch { }
+            }
+        }
+
+        private static void DisposeContextMenu(ref ContextMenuStrip menu)
+        {
+            var existing = menu;
+            menu = null;
+            if (existing == null) return;
+            try { ClearAndDisposeItems(existing.Items); } catch { }
+            try { existing.Dispose(); } catch { }
+        }
+
+        private void OnCardRightClick(DeviceCardView view, Point screenPoint)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested || view == null || view.Card.IsDisposed)
                 return;
 
             DeviceInfo device = view.BoundDevice;
             if (device == null) return;
 
-            ulong addr = device.Address;
-            if (_cardFeedbackHolds.ContainsKey(addr) || _devicePresenter.TryGetInFlightStatus(addr, out _, out _))
+            bool isInFlight = _cardFeedbackHolds.ContainsKey(device.Address) ||
+                              _devicePresenter.TryGetInFlightStatus(device.Address, out _, out _);
+
+            DisposeContextMenu(ref _cardContextMenu);
+            _cardContextMenu = new ContextMenuStrip();
+
+            var toggleItem = new ToolStripMenuItem(device.IsConnected ? "Disconnect" : "Connect");
+            toggleItem.Enabled = !isInFlight && _currentUiState == AdapterUiState.Enabled;
+            toggleItem.Click += (s, ev) => _ = TriggerDeviceToggleAsync(device, view);
+            _cardContextMenu.Items.Add(toggleItem);
+
+            bool autoEnabled = _preferences.IsAutoConnectEnabled(device.Address);
+            var autoItem = new ToolStripMenuItem("Auto-Connect on Startup / Wake")
             {
-                return;
-            }
-
-            bool userIntentConnect = !device.IsConnected;
-            BluetoothManager.Log($"User clicked device '{device.Name}' ({addr:X12}), requestedAction={(userIntentConnect ? "Connect" : "Disconnect")}");
-
-            // Immediate visual feedback upon click (Fix Issue #12)
-            UpdateOperationFeedback(addr, userIntentConnect ? "Connecting..." : "Disconnecting...", Color.FromArgb(255, 190, 50), view.TypeLabel);
-
-            DeviceOperationResult result = await _devicePresenter.ExecuteDeviceToggleAsync(
-                device,
-                _cts.Token,
-                (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor, view.TypeLabel)
-            );
-
-            if (this.IsDisposed || !this.IsHandleCreated) return;
-
-            if (result.Status == DeviceOperationStatus.Cancelled)
+                Checked = autoEnabled
+            };
+            autoItem.Click += (s, ev) =>
             {
-                if (result.Message == "Operation already in flight" ||
-                    _isTogglingAdapter ||
-                    _cts.IsCancellationRequested ||
-                    _currentUiState != AdapterUiState.Enabled)
+                bool next = !_preferences.IsAutoConnectEnabled(device.Address);
+                _preferences.SetAutoConnectEnabled(device.Address, next);
+                BuildDeviceCards(_lastDevicesSnapshot, force: true);
+                if (next && !device.IsConnected && _currentUiState == AdapterUiState.Enabled)
                 {
-                    // Duplicate click or cancelled due to adapter toggle/off/shutdown;
-                    // do not probe radio state mid-toggle or overwrite TurningOff/Disabled state.
+                    _ = TriggerAutoConnectAsync("user enabled auto-connect");
+                }
+            };
+            _cardContextMenu.Items.Add(autoItem);
+
+            _cardContextMenu.Items.Add(new ToolStripSeparator());
+
+            var unpairItem = new ToolStripMenuItem("Remove / Unpair Device…");
+            unpairItem.Enabled = !isInFlight;
+            unpairItem.Click += (s, ev) => _ = UnpairDeviceWithConfirmationAsync(device, view);
+            _cardContextMenu.Items.Add(unpairItem);
+
+            _cardContextMenu.Show(screenPoint);
+        }
+
+        private void ShowEmptyAreaContextMenu(Point screenPoint)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested)
+                return;
+
+            DisposeContextMenu(ref _cardContextMenu);
+            _cardContextMenu = new ContextMenuStrip();
+            _cardContextMenu.Items.Add("Pair New Device…", null, (s, ev) => OpenWindowsBluetoothSettings());
+            _cardContextMenu.Show(screenPoint);
+        }
+
+        private void OpenWindowsBluetoothSettings()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"OpenWindowsBluetoothSettings exception: {ex.Message}");
+                MessageBox.Show("Could not open Windows Bluetooth Settings.", "Connectify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private async Task UnpairDeviceWithConfirmationAsync(DeviceInfo device, DeviceCardView view)
+        {
+            if (device == null || IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested)
+                return;
+
+            try
+            {
+                string prompt = $"Remove and unpair '{device.Name}' from Windows Bluetooth?\n\nYou will need to pair it again to reconnect.";
+                DialogResult confirm = (IsAppVisible && IsHandleCreated)
+                    ? MessageBox.Show(this, prompt, "Unpair Device", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+                    : MessageBox.Show(prompt, "Unpair Device", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+                if (confirm != DialogResult.Yes) return;
+                if (IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested) return;
+
+                ulong addr = device.Address;
+                if (_cardFeedbackHolds.ContainsKey(addr) || _devicePresenter.TryGetInFlightStatus(addr, out _, out _))
+                {
                     return;
                 }
 
+                Label targetLabel = (view != null && view.TypeLabel != null && !view.TypeLabel.IsDisposed) ? view.TypeLabel : null;
+                UpdateOperationFeedback(addr, "Unpairing...", Color.FromArgb(255, 190, 50), targetLabel);
+
+                DeviceOperationResult result = await _devicePresenter.ExecuteDeviceUnpairAsync(
+                    device,
+                    _cts.Token,
+                    (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor, targetLabel));
+
+                if (IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested) return;
+
+                if (result.IsSuccess)
+                {
+                    _preferences.SetAutoConnectEnabled(addr, false);
+                    _lowBatteryPolicy.ClearDevice(addr);
+                    if (_lastDevicesSnapshot != null && _lastDevicesSnapshot.Count > 0)
+                    {
+                        var remaining = new List<DeviceInfo>(_lastDevicesSnapshot.Count);
+                        bool removedFromSnapshot = false;
+                        for (int i = 0; i < _lastDevicesSnapshot.Count; i++)
+                        {
+                            var snapDev = _lastDevicesSnapshot[i];
+                            if (snapDev != null && snapDev.Address == addr)
+                            {
+                                removedFromSnapshot = true;
+                                continue;
+                            }
+                            if (snapDev != null) remaining.Add(snapDev);
+                        }
+                        if (removedFromSnapshot)
+                        {
+                            if (_currentUiState == AdapterUiState.Enabled)
+                            {
+                                UpdateTrayVisualsAndAlerts(remaining);
+                            }
+                            else
+                            {
+                                _lastDevicesSnapshot = remaining;
+                            }
+                        }
+                    }
+                    await RefreshDevicesOrTrayAfterActionAsync();
+                }
+                else if (result.Status != DeviceOperationStatus.Cancelled)
+                {
+                    string errText = result.Status == DeviceOperationStatus.AccessDenied ? "Elevation required" : "Unpair failed";
+                    Color errColor = Color.FromArgb(230, 80, 80);
+                    using (var holdCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                    {
+                        long holdToken = ++_nextFeedbackHoldToken;
+                        _cardFeedbackHolds[addr] = new CardFeedbackHold(holdToken, errText, errColor, holdCts);
+                        UpdateOperationFeedback(addr, errText, errColor, (targetLabel != null && !targetLabel.IsDisposed) ? targetLabel : null);
+                        try { await Task.Delay(1500, holdCts.Token); }
+                        catch (OperationCanceledException) { }
+                        finally
+                        {
+                            if (_cardFeedbackHolds.TryGetValue(addr, out var existingHold) && existingHold.Token == holdToken)
+                            {
+                                _cardFeedbackHolds.Remove(addr);
+                            }
+                        }
+                    }
+
+                    if (!IsDisposed && !Disposing && IsHandleCreated && !_cts.IsCancellationRequested)
+                    {
+                        await RefreshDevicesOrTrayAfterActionAsync();
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"UnpairDeviceWithConfirmationAsync exception: {ex.Message}");
+            }
+        }
+
+        private static TrayAdapterMode ToTrayAdapterMode(AdapterUiState state)
+        {
+            switch (state)
+            {
+                case AdapterUiState.Enabled: return TrayAdapterMode.Enabled;
+                case AdapterUiState.Disabled: return TrayAdapterMode.Disabled;
+                case AdapterUiState.TurningOn: return TrayAdapterMode.TurningOn;
+                case AdapterUiState.TurningOff: return TrayAdapterMode.TurningOff;
+                case AdapterUiState.Reconnecting: return TrayAdapterMode.Reconnecting;
+                default: return TrayAdapterMode.NoAdapter;
+            }
+        }
+
+        private void UpdateTrayVisualsAndAlerts(IReadOnlyList<DeviceInfo> devices)
+        {
+            _lastDevicesSnapshot = devices ?? Array.Empty<DeviceInfo>();
+            if (_trayIcon == null || IsDisposed || Disposing) return;
+
+            var summaries = new List<TrayDeviceSummary>(_lastDevicesSnapshot.Count);
+            var alertInput = new List<(ulong Address, string Name, bool IsConnected, int? BatteryPercent)>(_lastDevicesSnapshot.Count);
+
+            for (int i = 0; i < _lastDevicesSnapshot.Count; i++)
+            {
+                var d = _lastDevicesSnapshot[i];
+                if (d == null) continue;
+                summaries.Add(new TrayDeviceSummary(d.Name, d.IsConnected, d.BatteryPercent));
+                alertInput.Add((d.Address, d.Name, d.IsConnected, d.BatteryPercent));
+            }
+
+            string tooltip = TrayStatusFormatter.BuildTooltipText(ToTrayAdapterMode(_currentUiState), summaries);
+            if (tooltip.Length > TrayStatusFormatter.MaxNotifyIconTextLength)
+            {
+                tooltip = tooltip.Substring(0, TrayStatusFormatter.MaxNotifyIconTextLength - 3) + "...";
+            }
+            try
+            {
+                if (_trayIcon.Text != tooltip)
+                {
+                    _trayIcon.Text = tooltip;
+                }
+            }
+            catch { }
+
+            int? lowestBatt = (_preferences.TrayBatteryBadgeEnabled && _currentUiState == AdapterUiState.Enabled)
+                ? TrayStatusFormatter.GetLowestConnectedBattery(summaries)
+                : null;
+
+            if (lowestBatt != _lastTrayBadgeLevel)
+            {
+                Icon oldDynamic = _dynamicTrayIcon;
+                Icon nextDynamic = null;
                 try
                 {
-                    await RefreshDevicesIfIdleAsync(force: true);
+                    if (lowestBatt.HasValue)
+                    {
+                        nextDynamic = TrayIconRenderer.CreateBatteryBadgeIcon(lowestBatt.Value);
+                        _trayIcon.Icon = nextDynamic;
+                        _dynamicTrayIcon = nextDynamic;
+                    }
+                    else
+                    {
+                        _trayIcon.Icon = this.Icon;
+                        _dynamicTrayIcon = null;
+                    }
+                    _lastTrayBadgeLevel = lowestBatt;
                 }
                 catch (Exception ex)
                 {
-                    BluetoothManager.Log($"OnCardClick cancelled refresh exception: {ex.Message}");
+                    nextDynamic?.Dispose();
+                    BluetoothManager.Log($"Tray badge update exception: {ex.Message}");
                 }
+                finally
+                {
+                    if (oldDynamic != null && !ReferenceEquals(oldDynamic, _dynamicTrayIcon))
+                    {
+                        try { oldDynamic.Dispose(); } catch { }
+                    }
+                }
+            }
+
+            if (_currentUiState == AdapterUiState.Enabled && _preferences.LowBatteryAlertsEnabled)
+            {
+                var alerts = _lowBatteryPolicy.Evaluate(alertInput, true, _preferences.LowBatteryThreshold, DateTime.UtcNow);
+                for (int i = 0; i < alerts.Count; i++)
+                {
+                    var alert = alerts[i];
+                    try
+                    {
+                        _trayIcon.ShowBalloonTip(
+                            5000,
+                            "Connectify — Low Battery",
+                            $"{alert.DeviceName} is at {alert.BatteryPercent}%.",
+                            ToolTipIcon.Warning);
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private async Task RefreshTrayStateInBackgroundAsync()
+        {
+            if (IsDisposed || Disposing || _cts.IsCancellationRequested)
+                return;
+
+            bool isBounceRunning = _devicePresenter != null ? _devicePresenter.IsRadioBounceInProgress : (_bluetoothManager != null && _bluetoothManager.IsRadioBounceInProgress);
+            if (isBounceRunning || _isTogglingAdapter) return;
+
+            if (_isRefreshingTrayState)
+            {
+                _trayRefreshPending = true;
                 return;
             }
 
-            bool holdCancelled = false;
-            if (!_cts.IsCancellationRequested &&
-                TryGetPostOperationFeedback(result, device, userIntentConnect, out string feedbackText, out Color feedbackColor, out int holdMs))
+            _isRefreshingTrayState = true;
+            try
             {
-                using (var holdCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                do
                 {
-                    long holdToken = ++_nextFeedbackHoldToken;
-                    _cardFeedbackHolds[addr] = new CardFeedbackHold(holdToken, feedbackText, feedbackColor, holdCts);
+                    _trayRefreshPending = false;
+                    var devices = await _bluetoothManager.GetPairedDevicesAsync(_cts.Token);
+                    await new UiThreadSwitch(this);
+                    if (!IsDisposed && !Disposing && !_cts.IsCancellationRequested && devices != null && _currentUiState == AdapterUiState.Enabled)
+                    {
+                        UpdateTrayVisualsAndAlerts(devices);
+                    }
+                }
+                while (_trayRefreshPending && !IsDisposed && !Disposing && !_cts.IsCancellationRequested &&
+                       _currentUiState == AdapterUiState.Enabled && !_isTogglingAdapter);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"RefreshTrayStateInBackgroundAsync exception: {ex.Message}");
+            }
+            finally
+            {
+                _isRefreshingTrayState = false;
+                _trayRefreshPending = false;
+            }
+        }
 
-                    if (!string.IsNullOrEmpty(feedbackText))
-                    {
-                        UpdateOperationFeedback(addr, feedbackText, feedbackColor, !view.TypeLabel.IsDisposed ? view.TypeLabel : null);
-                    }
+        private void RebuildTrayMenu()
+        {
+            if (_trayMenu == null || IsDisposed || Disposing) return;
 
-                    try
+            ClearAndDisposeItems(_trayMenu.Items);
+
+            var showHideItem = new ToolStripMenuItem(IsAppVisible ? "Hide Connectify" : "Show Connectify");
+            showHideItem.Font = TrayBoldFont;
+            showHideItem.Click += (s, ev) =>
+            {
+                if (IsAppVisible) this.Hide();
+                else ShowAndActivate();
+            };
+            _trayMenu.Items.Add(showHideItem);
+
+            bool isBounceRunning = _devicePresenter != null ? _devicePresenter.IsRadioBounceInProgress : (_bluetoothManager != null && _bluetoothManager.IsRadioBounceInProgress);
+            bool isOn = (_currentUiState == AdapterUiState.Enabled);
+            string btLabel;
+            switch (_currentUiState)
+            {
+                case AdapterUiState.NoAdapter:
+                    btLabel = "Bluetooth: No Adapter";
+                    break;
+                case AdapterUiState.TurningOn:
+                    btLabel = "Bluetooth: Turning On...";
+                    break;
+                case AdapterUiState.TurningOff:
+                    btLabel = "Bluetooth: Turning Off...";
+                    break;
+                case AdapterUiState.Reconnecting:
+                    btLabel = "Bluetooth: Reconnecting...";
+                    break;
+                case AdapterUiState.Enabled:
+                    btLabel = "Bluetooth: On";
+                    break;
+                default:
+                    btLabel = "Bluetooth: Off";
+                    break;
+            }
+            var btToggleItem = new ToolStripMenuItem(btLabel)
+            {
+                Checked = isOn,
+                Enabled = !_isTogglingAdapter && !isBounceRunning &&
+                          (_currentUiState == AdapterUiState.Enabled || _currentUiState == AdapterUiState.Disabled)
+            };
+            btToggleItem.Click += (s, ev) => _ = SetAdapterStateFromUiAsync(!isOn);
+            _trayMenu.Items.Add(btToggleItem);
+
+            _trayMenu.Items.Add(new ToolStripSeparator());
+
+            if (_currentUiState == AdapterUiState.NoAdapter)
+            {
+                _trayMenu.Items.Add(new ToolStripMenuItem("No Bluetooth adapter found") { Enabled = false });
+            }
+            else if (_currentUiState == AdapterUiState.Disabled || _currentUiState == AdapterUiState.TurningOff)
+            {
+                _trayMenu.Items.Add(new ToolStripMenuItem("Bluetooth is turned off") { Enabled = false });
+            }
+            else if (_currentUiState == AdapterUiState.TurningOn)
+            {
+                _trayMenu.Items.Add(new ToolStripMenuItem("Turning Bluetooth on...") { Enabled = false });
+            }
+            else if (_lastDevicesSnapshot == null || _lastDevicesSnapshot.Count == 0)
+            {
+                _trayMenu.Items.Add(new ToolStripMenuItem("No paired devices") { Enabled = false });
+            }
+            else
+            {
+                for (int i = 0; i < _lastDevicesSnapshot.Count; i++)
+                {
+                    var dev = _lastDevicesSnapshot[i];
+                    if (dev == null) continue;
+
+                    string inFlightText = null;
+                    bool inFlight = _devicePresenter != null &&
+                                    _devicePresenter.TryGetInFlightStatus(dev.Address, out inFlightText, out _) &&
+                                    !string.IsNullOrEmpty(inFlightText);
+
+                    string text = inFlight
+                        ? $"{dev.Name} — {inFlightText}"
+                        : (dev.BatteryPercent.HasValue ? $"{dev.Name} ({dev.BatteryPercent.Value}%)" : dev.Name);
+
+                    var devItem = new ToolStripMenuItem(text)
                     {
-                        await Task.Delay(holdMs, holdCts.Token);
-                    }
-                    catch (OperationCanceledException)
+                        Checked = dev.IsConnected,
+                        Enabled = isOn && !inFlight && !_cardFeedbackHolds.ContainsKey(dev.Address)
+                    };
+                    devItem.Click += (s, ev) =>
                     {
-                        holdCancelled = true;
-                    }
-                    finally
-                    {
-                        if (_cardFeedbackHolds.TryGetValue(addr, out var existingHold) && existingHold.Token == holdToken)
-                        {
-                            _cardFeedbackHolds.Remove(addr);
-                        }
-                    }
+                        _cardViews.TryGetValue(dev.Address, out var cv);
+                        _ = TriggerDeviceToggleAsync(dev, cv);
+                    };
+                    _trayMenu.Items.Add(devItem);
                 }
             }
 
-            if (!holdCancelled && !_isTogglingAdapter && !this.IsDisposed && this.IsHandleCreated && !_cts.IsCancellationRequested)
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add("Pair New Device…", null, (s, ev) => OpenWindowsBluetoothSettings());
+
+            var settingsMenu = new ToolStripMenuItem("Settings");
+
+            var startupItem = new ToolStripMenuItem("Start with Windows")
             {
-                try
+                Checked = IsStartupEnabled()
+            };
+            startupItem.Click += (s, ev) => SetStartup(!IsStartupEnabled());
+            settingsMenu.DropDownItems.Add(startupItem);
+
+            var hotkeyItem = new ToolStripMenuItem("Global Hotkey (Ctrl+Alt+B)")
+            {
+                Checked = _preferences.GlobalHotkeyEnabled
+            };
+            hotkeyItem.Click += (s, ev) =>
+            {
+                bool next = !_preferences.GlobalHotkeyEnabled;
+                _preferences.GlobalHotkeyEnabled = next;
+                if (next) RegisterGlobalHotkey();
+                else UnregisterGlobalHotkey();
+            };
+            settingsMenu.DropDownItems.Add(hotkeyItem);
+
+            var badgeItem = new ToolStripMenuItem("Tray Battery Badge")
+            {
+                Checked = _preferences.TrayBatteryBadgeEnabled
+            };
+            badgeItem.Click += (s, ev) =>
+            {
+                _preferences.TrayBatteryBadgeEnabled = !_preferences.TrayBatteryBadgeEnabled;
+                UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+            };
+            settingsMenu.DropDownItems.Add(badgeItem);
+
+            var alertsMenu = new ToolStripMenuItem("Low-Battery Alerts");
+            bool alertsOn = _preferences.LowBatteryAlertsEnabled;
+            int currentThresh = _preferences.LowBatteryThreshold;
+
+            var alertsOffItem = new ToolStripMenuItem("Off") { Checked = !alertsOn };
+            alertsOffItem.Click += (s, ev) => { _preferences.LowBatteryAlertsEnabled = false; };
+            alertsMenu.DropDownItems.Add(alertsOffItem);
+
+            foreach (int pct in new[] { 15, 20, 25 })
+            {
+                int capturedPct = pct;
+                var pctItem = new ToolStripMenuItem($"{capturedPct}%")
                 {
-                    await RefreshAdapterStateAsync();
-                    await RefreshDevicesIfIdleAsync(force: true);
-                }
-                catch (Exception ex)
+                    Checked = alertsOn && currentThresh == capturedPct
+                };
+                pctItem.Click += (s, ev) =>
                 {
-                    BluetoothManager.Log($"OnCardClick refresh exception: {ex.Message}");
+                    _preferences.LowBatteryThreshold = capturedPct;
+                    _preferences.LowBatteryAlertsEnabled = true;
+                    UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+                };
+                alertsMenu.DropDownItems.Add(pctItem);
+            }
+            settingsMenu.DropDownItems.Add(alertsMenu);
+
+            bool autoBounce = _devicePresenter != null ? _devicePresenter.AllowAutomaticRadioBounce : BluetoothManager.AllowAutomaticRadioBounce;
+            var autoBounceItem = new ToolStripMenuItem("Allow automatic radio bounce")
+            {
+                Checked = autoBounce
+            };
+            autoBounceItem.Click += (s, ev) =>
+            {
+                bool current = _devicePresenter != null ? _devicePresenter.AllowAutomaticRadioBounce : BluetoothManager.AllowAutomaticRadioBounce;
+                bool next = !current;
+                if (_devicePresenter != null) _devicePresenter.AllowAutomaticRadioBounce = next;
+                else BluetoothManager.AllowAutomaticRadioBounce = next;
+            };
+            settingsMenu.DropDownItems.Add(autoBounceItem);
+
+            settingsMenu.DropDownItems.Add(new ToolStripSeparator());
+            settingsMenu.DropDownItems.Add("Reset Bluetooth (disconnects other devices)", null, async (s, ev) =>
+            {
+                await ResetBluetoothWithConfirmationAsync();
+            });
+
+            _trayMenu.Items.Add(settingsMenu);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add("Exit", null, (s, ev) => SafeBeginInvoke(() => Application.Exit()));
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume && !IsDisposed && !Disposing && !_cts.IsCancellationRequested)
+            {
+                SafeBeginInvoke(() => _ = HandleSystemResumeAsync());
+            }
+        }
+
+        private async Task HandleSystemResumeAsync()
+        {
+            if (IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+            try
+            {
+                await Task.Delay(3500, _cts.Token);
+                if (IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+
+                await RefreshAdapterStateCoreAsync(forceRefresh: true);
+                if (_currentUiState == AdapterUiState.Enabled)
+                {
+                    await RefreshDevicesOrTrayAfterActionAsync();
+                    await TriggerAutoConnectAsync("system wake");
                 }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"HandleSystemResumeAsync exception: {ex.Message}");
+            }
+        }
+
+        private async Task TriggerAutoConnectAsync(string reason, int initialDelayMs = 0)
+        {
+            if (IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+
+            var initialAddresses = _preferences.GetAutoConnectAddresses();
+            if (initialAddresses.Count == 0) return;
+
+            if (!_autoConnectSemaphore.Wait(0))
+            {
+                _autoConnectPending = true;
+                return;
+            }
+
+            try
+            {
+                bool firstPass = true;
+                do
+                {
+                    _autoConnectPending = false;
+                    if (firstPass && initialDelayMs > 0)
+                    {
+                        await Task.Delay(initialDelayMs, _cts.Token);
+                    }
+                    firstPass = false;
+
+                    if (IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+                    if (_currentUiState != AdapterUiState.Enabled || _isTogglingAdapter ||
+                        (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress) ||
+                        _bluetoothManager.UserRequestedAdapterOff)
+                    {
+                        return;
+                    }
+
+                    var autoAddresses = _preferences.GetAutoConnectAddresses();
+                    if (autoAddresses.Count == 0) continue;
+
+                    BluetoothManager.Log($"Auto-Connect ({reason}): Checking {autoAddresses.Count} configured device(s)...");
+                    var paired = await _bluetoothManager.GetPairedDevicesAsync(_cts.Token);
+                    if (paired == null || IsDisposed || Disposing || _cts.IsCancellationRequested) return;
+
+                    var targetSet = new HashSet<ulong>(autoAddresses);
+                    bool anyAttempted = false;
+
+                    for (int i = 0; i < paired.Count; i++)
+                    {
+                        if (IsDisposed || Disposing || _cts.IsCancellationRequested ||
+                            _currentUiState != AdapterUiState.Enabled || _bluetoothManager.UserRequestedAdapterOff)
+                        {
+                            break;
+                        }
+
+                        var dev = paired[i];
+                        if (dev == null || dev.IsConnected || !targetSet.Contains(dev.Address))
+                            continue;
+
+                        bool alreadyConnectedInSnapshot = false;
+                        if (_lastDevicesSnapshot != null)
+                        {
+                            for (int j = 0; j < _lastDevicesSnapshot.Count; j++)
+                            {
+                                var snap = _lastDevicesSnapshot[j];
+                                if (snap != null && snap.Address == dev.Address && snap.IsConnected)
+                                {
+                                    alreadyConnectedInSnapshot = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (alreadyConnectedInSnapshot) continue;
+
+                        if (_devicePresenter.TryGetInFlightStatus(dev.Address, out _, out _))
+                            continue;
+
+                        anyAttempted = true;
+                        _cardViews.TryGetValue(dev.Address, out var view);
+                        Label targetLabel = (view != null && view.TypeLabel != null && !view.TypeLabel.IsDisposed) ? view.TypeLabel : null;
+                        UpdateOperationFeedback(dev.Address, "Connecting...", Color.FromArgb(255, 190, 50), targetLabel);
+
+                        var res = await _devicePresenter.ExecuteDeviceToggleAsync(
+                            dev,
+                            _cts.Token,
+                            (txt, col) => UpdateOperationFeedback(dev.Address, txt, col, targetLabel));
+
+                        BluetoothManager.Log($"Auto-Connect ({reason}) for '{dev.Name}' ({dev.Address:X12}) -> {res.Status}");
+                    }
+
+                    if (anyAttempted && !IsDisposed && !Disposing && !_cts.IsCancellationRequested)
+                    {
+                        await RefreshDevicesOrTrayAfterActionAsync();
+                    }
+                }
+                while (_autoConnectPending && !IsDisposed && !Disposing && !_cts.IsCancellationRequested);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"TriggerAutoConnectAsync ({reason}) exception: {ex.Message}");
+            }
+            finally
+            {
+                _autoConnectPending = false;
+                try { _autoConnectSemaphore.Release(); } catch (ObjectDisposedException) { }
             }
         }
 
@@ -1678,6 +2555,13 @@ namespace bluetooth_turnon
             if (_resourcesDisposed) return;
             _resourcesDisposed = true;
 
+            UnregisterGlobalHotkey();
+            if (_powerEventsSubscribed)
+            {
+                _powerEventsSubscribed = false;
+                try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+            }
+
             try { _cts?.Cancel(); } catch { }
             ClearCardFeedbackHolds();
             try { _devicePresenter?.CancelAllOperations(); } catch { }
@@ -1716,16 +2600,28 @@ namespace bluetooth_turnon
 
             if (_trayIcon != null)
             {
+                try { _trayIcon.Icon = this.Icon; } catch { }
                 try { _trayIcon.Visible = false; } catch { }
                 try { _trayIcon.Dispose(); } catch { }
                 _trayIcon = null;
             }
 
+            if (_dynamicTrayIcon != null)
+            {
+                try { _dynamicTrayIcon.Dispose(); } catch { }
+                _dynamicTrayIcon = null;
+            }
+
             if (_trayMenu != null)
             {
+                try { ClearAndDisposeItems(_trayMenu.Items); } catch { }
                 try { _trayMenu.Dispose(); } catch { }
                 _trayMenu = null;
             }
+
+            DisposeContextMenu(ref _cardContextMenu);
+
+            try { _autoConnectSemaphore.Dispose(); } catch { }
 
             foreach (var cached in _iconCache.Values)
             {

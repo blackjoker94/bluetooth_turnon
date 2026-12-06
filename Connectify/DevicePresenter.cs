@@ -70,6 +70,7 @@ namespace bluetooth_turnon
         private readonly Func<ulong, CancellationToken, Task<bool?>> _connectionStatusChecker;
         private readonly Func<ulong, CancellationToken, Task<DeviceOperationResult>> _connectRunner;
         private readonly Func<ulong, CancellationToken, Task<DeviceOperationResult>> _disconnectRunner;
+        private readonly Func<ulong, CancellationToken, Task<DeviceOperationResult>> _unpairRunner;
         private static long _nextOperationId = 0;
         private readonly ConcurrentDictionary<ulong, DeviceOperationRecord> _activeOperations =
             new ConcurrentDictionary<ulong, DeviceOperationRecord>();
@@ -91,11 +92,22 @@ namespace bluetooth_turnon
             Func<ulong, CancellationToken, Task<bool?>> connectionStatusChecker,
             Func<ulong, CancellationToken, Task<DeviceOperationResult>> connectRunner,
             Func<ulong, CancellationToken, Task<DeviceOperationResult>> disconnectRunner)
+            : this(bluetoothManager, connectionStatusChecker, connectRunner, disconnectRunner, null)
+        {
+        }
+
+        public DevicePresenter(
+            BluetoothManager bluetoothManager,
+            Func<ulong, CancellationToken, Task<bool?>> connectionStatusChecker,
+            Func<ulong, CancellationToken, Task<DeviceOperationResult>> connectRunner,
+            Func<ulong, CancellationToken, Task<DeviceOperationResult>> disconnectRunner,
+            Func<ulong, CancellationToken, Task<DeviceOperationResult>> unpairRunner)
         {
             _bluetoothManager = bluetoothManager;
             _connectionStatusChecker = connectionStatusChecker ?? (bluetoothManager != null ? bluetoothManager.IsDeviceConnectedAsync : null);
             _connectRunner = connectRunner ?? (bluetoothManager != null ? bluetoothManager.ConnectDeviceWithResultAsync : null);
             _disconnectRunner = disconnectRunner ?? (bluetoothManager != null ? bluetoothManager.DisconnectDeviceWithResultAsync : null);
+            _unpairRunner = unpairRunner ?? (bluetoothManager != null ? bluetoothManager.UnpairDeviceWithResultAsync : null);
         }
 
         public DevicePresenter(
@@ -177,16 +189,15 @@ namespace bluetooth_turnon
         /// </summary>
         public void CancelAllOperations(bool userRequestedAdapterOff)
         {
+            CancellationTokenSource oldCts;
             lock (_ctsLock)
             {
-                try
-                {
-                    _allClicksCts.Cancel();
-                    _allClicksCts.Dispose();
-                }
-                catch { }
-                _allClicksCts = new CancellationTokenSource();
+                oldCts = _allClicksCts;
+                _allClicksCts = _disposed ? null : new CancellationTokenSource();
             }
+
+            try { oldCts?.Cancel(); } catch { }
+            try { oldCts?.Dispose(); } catch { }
 
             foreach (var kvp in _activeOperations.ToArray())
             {
@@ -218,7 +229,7 @@ namespace bluetooth_turnon
             CancellationToken linkedToken;
             lock (_ctsLock)
             {
-                if (_disposed || _allClicksCts.IsCancellationRequested || externalToken.IsCancellationRequested)
+                if (_disposed || _allClicksCts == null || _allClicksCts.IsCancellationRequested || externalToken.IsCancellationRequested)
                 {
                     return DeviceOperationResult.Cancelled("Cancelled before start");
                 }
@@ -251,7 +262,7 @@ namespace bluetooth_turnon
                 {
                     timeoutCts = new CancellationTokenSource();
                     freshCheckCts = CancellationTokenSource.CreateLinkedTokenSource(linkedToken, timeoutCts.Token);
-                    using (var delayCts = new CancellationTokenSource())
+                    using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(linkedToken))
                     {
                         Task<bool?> checkTask;
                         if (_connectionStatusChecker != null)
@@ -304,6 +315,10 @@ namespace bluetooth_turnon
                         }
                     }
                 }
+                catch (OperationCanceledException) when (linkedToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (OperationCanceledException) when (!linkedToken.IsCancellationRequested)
                 {
                     BluetoothManager.Log($"[DevicePresenter] Fresh state check timed out (1s) for '{device.Name}' ({addr:X12}). Proceeding with intended action.");
@@ -322,6 +337,8 @@ namespace bluetooth_turnon
                         try { timeoutCts?.Dispose(); } catch { }
                     }
                 }
+
+                linkedToken.ThrowIfCancellationRequested();
 
                 // If the fresh state already equals the intended end state (userIntentConnect),
                 // treat it as success, skip the operation, and refresh. NEVER FLIP.
@@ -393,6 +410,83 @@ namespace bluetooth_turnon
             }
         }
 
+        /// <summary>
+        /// Unpairs/removes a Bluetooth device from Windows while tracking in-flight state.
+        /// </summary>
+        public async Task<DeviceOperationResult> ExecuteDeviceUnpairAsync(
+            DeviceInfo device,
+            CancellationToken externalToken,
+            Action<string, Color> onProgress = null)
+        {
+            if (device == null)
+                return DeviceOperationResult.Failed("Device is null");
+            if (device.Address == 0)
+                return DeviceOperationResult.DeviceNotFound("Invalid Bluetooth address");
+
+            ulong addr = device.Address;
+            const string pendingText = "Unpairing...";
+            Color pendingColor = Color.FromArgb(255, 190, 50);
+
+            long opId = Interlocked.Increment(ref _nextOperationId);
+            CancellationTokenSource opCts = null;
+            CancellationToken linkedToken;
+            lock (_ctsLock)
+            {
+                if (_disposed || _allClicksCts == null || _allClicksCts.IsCancellationRequested || externalToken.IsCancellationRequested)
+                {
+                    return DeviceOperationResult.Cancelled("Cancelled before start");
+                }
+                opCts = CancellationTokenSource.CreateLinkedTokenSource(externalToken, _allClicksCts.Token);
+                linkedToken = opCts.Token;
+            }
+
+            var record = new DeviceOperationRecord(opId, addr, false, pendingText, pendingColor, opCts);
+            if (!_activeOperations.TryAdd(addr, record))
+            {
+                try { opCts.Dispose(); } catch { }
+                return DeviceOperationResult.Cancelled("Operation already in flight");
+            }
+
+            try
+            {
+                onProgress?.Invoke(pendingText, pendingColor);
+                BluetoothManager.Log($"[DevicePresenter] User requested Unpair for '{device.Name}' ({addr:X12})");
+
+                if (_unpairRunner != null)
+                {
+                    return await _unpairRunner(addr, linkedToken).ConfigureAwait(false);
+                }
+                if (_bluetoothManager != null)
+                {
+                    return await _bluetoothManager.UnpairDeviceWithResultAsync(addr, linkedToken).ConfigureAwait(false);
+                }
+                return DeviceOperationResult.Failed("No unpair runner available");
+            }
+            catch (OperationCanceledException)
+            {
+                return DeviceOperationResult.Cancelled("Operation was cancelled");
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                BluetoothManager.Log($"[DevicePresenter] Access denied unpairing {addr:X12}: {ex.Message}");
+                return DeviceOperationResult.AccessDenied("Elevation required");
+            }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"[DevicePresenter] Exception unpairing {addr:X12}: {ex.Message}");
+                return DeviceOperationResult.Failed(ex.Message);
+            }
+            finally
+            {
+                if (_activeOperations.TryGetValue(addr, out var current) && current.OperationId == opId)
+                {
+                    ((ICollection<KeyValuePair<ulong, DeviceOperationRecord>>)_activeOperations).Remove(
+                        new KeyValuePair<ulong, DeviceOperationRecord>(addr, current));
+                }
+                try { opCts?.Dispose(); } catch { }
+            }
+        }
+
         public bool IsRadioBounceInProgress => _bluetoothManager?.IsRadioBounceInProgress ?? false;
 
         public bool AllowAutomaticRadioBounce
@@ -437,7 +531,8 @@ namespace bluetooth_turnon
             CancelAllOperations();
             lock (_ctsLock)
             {
-                try { _allClicksCts.Dispose(); } catch { }
+                try { _allClicksCts?.Dispose(); } catch { }
+                _allClicksCts = null;
             }
         }
     }

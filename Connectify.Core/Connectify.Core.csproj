@@ -80,6 +80,8 @@
     <Compile Include="DeviceClassifier.cs" />
     <Compile Include="ConnectRoutingPolicy.cs" />
     <Compile Include="BatteryPolicy.cs" />
+    <Compile Include="LowBatteryAlertPolicy.cs" />
+    <Compile Include="TrayStatusFormatter.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <None Include="packages.config" />
   </ItemGroup>

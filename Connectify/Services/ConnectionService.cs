@@ -80,14 +80,15 @@ namespace bluetooth_turnon.Services
             {
                 _radioService.UserRequestedAdapterOff = true;
             }
+            CancellationTokenSource oldCts = null;
             lock (_deviceOpCtsLock)
             {
                 if (_disposed) return;
-                var oldCts = _deviceOpCts;
+                oldCts = _deviceOpCts;
                 _deviceOpCts = new CancellationTokenSource();
-                try { oldCts?.Cancel(); } catch { }
-                try { oldCts?.Dispose(); } catch { }
             }
+            try { oldCts?.Cancel(); } catch { }
+            try { oldCts?.Dispose(); } catch { }
         }
 
         internal static async Task<bool> CheckIsBlePairedAsync(
@@ -160,6 +161,34 @@ namespace bluetooth_turnon.Services
             if (!ct.IsCancellationRequested)
             {
                 batteryService.ScheduleDeferredBatteryQuery(address, deviceName, isClassicOnly: !isBlePaired, immediate: true);
+            }
+        }
+
+        internal static async Task<bool> IsWinRtClassicConnectedAsync(ulong address, CancellationToken ct)
+        {
+            if (address == 0) return false;
+            BluetoothDevice winRtClassic = null;
+            try
+            {
+                using (var classicLookupCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200)))
+                using (var classicLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, classicLookupCts.Token))
+                {
+                    winRtClassic = await BluetoothDevice.FromBluetoothAddressAsync(address)
+                        .AsTask(classicLinkedCts.Token).ConfigureAwait(false);
+                }
+                return winRtClassic != null && winRtClassic.ConnectionStatus == BluetoothConnectionStatus.Connected;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                try { winRtClassic?.Dispose(); } catch { }
             }
         }
 
@@ -265,7 +294,7 @@ namespace bluetooth_turnon.Services
                 var token = linkedCts.Token;
 
                 var radio = _radioService.BluetoothRadio;
-                if (radio == null || radio.State == RadioState.Unknown)
+                if (radio == null || RadioService.TryGetRadioState(radio) == RadioState.Unknown)
                 {
                     try
                     {
@@ -286,7 +315,7 @@ namespace bluetooth_turnon.Services
                     return DeviceOperationResult.Cancelled("Operation was cancelled");
                 }
 
-                if (radio == null || radio.State != RadioState.On)
+                if (radio == null || RadioService.TryGetRadioState(radio) != RadioState.On)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  ConnectDeviceAsync: Bluetooth adapter is OFF or absent. Aborting connection for {address:X12}.");
                     return DeviceOperationResult.RadioOff("Bluetooth adapter is OFF or absent");
@@ -323,11 +352,6 @@ namespace bluetooth_turnon.Services
                             string targetDeviceName = device.DeviceName;
                             device.Refresh();
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"  device.Refresh() called for '{targetDeviceName}', initial Connected={device.Connected}");
-                            if (device.Connected)
-                            {
-                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' is already connected.");
-                                return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected");
-                            }
 
                             bool isBlePaired = false;
                             BluetoothDeviceType bleType = BluetoothDeviceType.Unknown;
@@ -351,6 +375,7 @@ namespace bluetooth_turnon.Services
                                     }
                                 }
                             }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                             catch { }
                             finally
                             {
@@ -412,6 +437,14 @@ namespace bluetooth_turnon.Services
                             var route = ConnectRoutingPolicy.DetermineConnectionRoute(capability, codMajor, isPeripheral);
 
                             AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  [Routing Decision] Device '{targetDeviceName}' ({address:X12}): Capability={capability}, Route={route}, isBlePaired={isBlePaired}, CoDMajor=0x{codMajor:X2}, isPeripheral={isPeripheral}");
+
+                            if (device.Connected &&
+                                (route != ConnectionRoute.ClassicWithAudio ||
+                                 ClassicAudioConnectionStrategy.IsAudioConnectionEstablished(device, address, targetDeviceName, out _)))
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  '{targetDeviceName}' is already connected.");
+                                return DeviceOperationResult.AlreadyConnected($"'{targetDeviceName}' is already connected");
+                            }
 
                             if (route == ConnectionRoute.BleDirect)
                             {
@@ -510,12 +543,45 @@ namespace bluetooth_turnon.Services
 
                             string targetName = device.DeviceName;
                             device.Refresh();
-                            if (!device.Connected)
+
+                            bool isPeripheral = false;
+                            int codMajor = 0;
+                            int codMinor = 0;
+                            try
+                            {
+                                int cod = (int)device.ClassOfDevice.Value;
+                                codMajor = (cod >> 8) & 0x1F;
+                                codMinor = (cod >> 2) & 0x3F;
+                            }
+                            catch { }
+
+                            var classifiedType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
+                            if (classifiedType == BluetoothDeviceType.Unknown)
+                            {
+                                classifiedType = DeviceClassifier.ClassifyByName(targetName);
+                            }
+                            isPeripheral = DeviceClassifier.IsPeripheralType(classifiedType);
+
+                            bool classicConnected = device.Connected;
+                            if (!classicConnected && !isPeripheral &&
+                                ClassicAudioConnectionStrategy.GetBluetoothAudioEndpointState(address, targetName) ==
+                                ClassicAudioConnectionStrategy.BtAudioEndpointState.Active)
+                            {
+                                classicConnected = true;
+                            }
+
+                            if (!classicConnected)
+                            {
+                                classicConnected = await IsWinRtClassicConnectedAsync(address, token).ConfigureAwait(false);
+                            }
+
+                            if (!classicConnected)
                             {
                                 bool bleStillConnected = false;
-                                if (_connectedBleDevices.TryGetValue(address, out var bleHandle))
+                                if (_connectedBleDevices.TryGetValue(address, out var bleHandle) && bleHandle != null)
                                 {
-                                    bleStillConnected = (bleHandle.ConnectionStatus == BluetoothConnectionStatus.Connected);
+                                    try { bleStillConnected = (bleHandle.ConnectionStatus == BluetoothConnectionStatus.Connected); }
+                                    catch { }
                                 }
                                 if (!bleStillConnected)
                                 {
@@ -532,6 +598,7 @@ namespace bluetooth_turnon.Services
                                         if (checkDev != null)
                                             bleStillConnected = (checkDev.ConnectionStatus == BluetoothConnectionStatus.Connected);
                                     }
+                                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                                     catch { }
                                     finally
                                     {
@@ -553,30 +620,7 @@ namespace bluetooth_turnon.Services
                                 return DeviceOperationResult.AlreadyDisconnected($"'{targetName}' is already disconnected (Classic and BLE)");
                             }
 
-                            bool isPeripheral = false;
-                            int codMajor = 0;
-                            int codMinor = 0;
-                            try
-                            {
-                                int cod = (int)device.ClassOfDevice.Value;
-                                codMajor = (cod >> 8) & 0x1F;
-                                codMinor = (cod >> 2) & 0x3F;
-                            }
-                            catch { }
-
-                            var classifiedType = DeviceClassifier.ClassifyByCod(codMajor, codMinor);
-                            if (classifiedType != BluetoothDeviceType.Unknown)
-                            {
-                                isPeripheral = DeviceClassifier.IsPeripheralType(classifiedType);
-                            }
-                            if (!isPeripheral)
-                            {
-                                var nameType = DeviceClassifier.ClassifyByName(targetName);
-                                if (nameType != BluetoothDeviceType.Unknown)
-                                {
-                                    isPeripheral = DeviceClassifier.IsPeripheralType(nameType);
-                                }
-                            }
+                            ReleaseConnectedBleHandle(address);
 
                             DeviceOperationResult disconnectedRes;
                             if (isPeripheral)
@@ -605,6 +649,230 @@ namespace bluetooth_turnon.Services
                 catch (OperationCanceledException)
                 {
                     AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"DisconnectDeviceAsync cancelled for {address:X12}");
+                    return DeviceOperationResult.Cancelled();
+                }
+                finally
+                {
+                    _deviceEnumerator?.InvalidateDeviceSnapshotCache();
+                    SafeRelease(sem);
+                }
+            }
+        }
+
+        public async Task<DeviceOperationResult> UnpairDeviceWithResultAsync(ulong address, CancellationToken ct = default)
+        {
+            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"UnpairDeviceWithResultAsync called for {address:X12}");
+
+            if (address == 0)
+            {
+                return DeviceOperationResult.DeviceNotFound("Invalid Bluetooth address");
+            }
+
+            if (_disposed)
+            {
+                return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return DeviceOperationResult.Cancelled("Operation was cancelled");
+            }
+
+            CancellationTokenSource linkedCts;
+            lock (_deviceOpCtsLock)
+            {
+                if (_disposed || _deviceOpCts == null)
+                {
+                    return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+                }
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _deviceOpCts.Token);
+            }
+
+            using (linkedCts)
+            {
+                var token = linkedCts.Token;
+                var sem = GetDeviceSemaphore(address);
+                try
+                {
+                    await sem.WaitAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"UnpairDeviceWithResultAsync: Cancelled while waiting for lock ({address:X12})");
+                    return DeviceOperationResult.Cancelled("Cancelled while waiting for lock");
+                }
+                catch (ObjectDisposedException)
+                {
+                    return DeviceOperationResult.Cancelled("ConnectionService is disposed");
+                }
+
+                try
+                {
+                    ReleaseConnectedBleHandle(address);
+                    _batteryService?.HandleDeviceDisconnected(address);
+
+                    return await Task.Run(async () =>
+                    {
+                        bool foundAny = false;
+                        bool unpairedAny = false;
+                        bool alreadyUnpaired = false;
+                        bool accessDenied = false;
+                        bool classicUnpairedByWinRt = false;
+
+                        try
+                        {
+                            // 1. WinRT BLE unpair
+                            try
+                            {
+                                string bleSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
+                                Windows.Devices.Enumeration.DeviceInformationCollection bleDevices;
+                                using (var findCts = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+                                using (var linkedFind = CancellationTokenSource.CreateLinkedTokenSource(token, findCts.Token))
+                                {
+                                    bleDevices = await Windows.Devices.Enumeration.DeviceInformation
+                                        .FindAllAsync(bleSelector).AsTask(linkedFind.Token).ConfigureAwait(false);
+                                }
+
+                                if (bleDevices != null)
+                                {
+                                    foreach (var d in bleDevices)
+                                    {
+                                        token.ThrowIfCancellationRequested();
+                                        if (BatteryPolicy.TryExtractAddressFromBleDeviceId(d.Id) != address) continue;
+
+                                        foundAny = true;
+                                        using (var unpairCts = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                                        using (var linkedUnpair = CancellationTokenSource.CreateLinkedTokenSource(token, unpairCts.Token))
+                                        {
+                                            var res = await d.Pairing.UnpairAsync().AsTask(linkedUnpair.Token).ConfigureAwait(false);
+                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Unpair BLE '{d.Name}' ({address:X12}) status={res?.Status}");
+                                            if (res?.Status == Windows.Devices.Enumeration.DeviceUnpairingResultStatus.Unpaired)
+                                                unpairedAny = true;
+                                            else if (res?.Status == Windows.Devices.Enumeration.DeviceUnpairingResultStatus.AlreadyUnpaired)
+                                                alreadyUnpaired = true;
+                                            else if (res?.Status == Windows.Devices.Enumeration.DeviceUnpairingResultStatus.AccessDenied)
+                                                accessDenied = true;
+                                        }
+                                    }
+                                }
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                            catch (UnauthorizedAccessException) { accessDenied = true; }
+                            catch (Exception ex)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  Unpair BLE note for {address:X12}: {ex.Message}");
+                            }
+
+                            // 2. WinRT Classic unpair
+                            try
+                            {
+                                string classicSelector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
+                                Windows.Devices.Enumeration.DeviceInformationCollection classicDevices;
+                                using (var findCts = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+                                using (var linkedFind = CancellationTokenSource.CreateLinkedTokenSource(token, findCts.Token))
+                                {
+                                    classicDevices = await Windows.Devices.Enumeration.DeviceInformation
+                                        .FindAllAsync(classicSelector).AsTask(linkedFind.Token).ConfigureAwait(false);
+                                }
+
+                                if (classicDevices != null)
+                                {
+                                    foreach (var d in classicDevices)
+                                    {
+                                        token.ThrowIfCancellationRequested();
+                                        if (DeviceEnumerator.TryExtractAddressFromClassicDeviceId(d.Id) != address) continue;
+
+                                        foundAny = true;
+                                        using (var unpairCts = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                                        using (var linkedUnpair = CancellationTokenSource.CreateLinkedTokenSource(token, unpairCts.Token))
+                                        {
+                                            var res = await d.Pairing.UnpairAsync().AsTask(linkedUnpair.Token).ConfigureAwait(false);
+                                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  Unpair Classic '{d.Name}' ({address:X12}) status={res?.Status}");
+                                            if (res?.Status == Windows.Devices.Enumeration.DeviceUnpairingResultStatus.Unpaired)
+                                            {
+                                                unpairedAny = true;
+                                                classicUnpairedByWinRt = true;
+                                            }
+                                            else if (res?.Status == Windows.Devices.Enumeration.DeviceUnpairingResultStatus.AlreadyUnpaired)
+                                            {
+                                                alreadyUnpaired = true;
+                                                classicUnpairedByWinRt = true;
+                                            }
+                                            else if (res?.Status == Windows.Devices.Enumeration.DeviceUnpairingResultStatus.AccessDenied)
+                                            {
+                                                accessDenied = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                            catch (UnauthorizedAccessException) { accessDenied = true; }
+                            catch (Exception ex)
+                            {
+                                AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  Unpair Classic WinRT note for {address:X12}: {ex.Message}");
+                            }
+
+                            // 3. 32feet.NET Classic cleanup fallback
+                            if (!classicUnpairedByWinRt)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                try
+                                {
+                                    var classicDev = FindPairedClassicDevice(address);
+                                    if (classicDev != null) foundAny = true;
+                                    if (classicDev != null || !foundAny)
+                                    {
+                                        bool removed = InTheHand.Net.Bluetooth.BluetoothSecurity.RemoveDevice(
+                                            new InTheHand.Net.BluetoothAddress(address));
+                                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"  BluetoothSecurity.RemoveDevice({address:X12}) returned {removed}");
+                                        if (removed) unpairedAny = true;
+                                    }
+                                }
+                                catch (UnauthorizedAccessException) { accessDenied = true; }
+                                catch (Exception ex)
+                                {
+                                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Warning, $"  BluetoothSecurity.RemoveDevice note for {address:X12}: {ex.Message}");
+                                }
+                            }
+
+                            if (unpairedAny || alreadyUnpaired)
+                            {
+                                _deviceEnumerator?.EvictDeviceFromCaches(address);
+                            }
+
+                            if (unpairedAny)
+                            {
+                                return DeviceOperationResult.Succeeded("Device unpaired successfully");
+                            }
+                            if (accessDenied)
+                            {
+                                return DeviceOperationResult.AccessDenied("Administrator permissions required to unpair");
+                            }
+                            if (alreadyUnpaired)
+                            {
+                                return DeviceOperationResult.AlreadyDisconnected("Device is already unpaired");
+                            }
+                            if (!foundAny)
+                            {
+                                return DeviceOperationResult.DeviceNotFound("Device not found in paired list");
+                            }
+                            return DeviceOperationResult.Failed("Failed to unpair device");
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return DeviceOperationResult.Cancelled();
+                        }
+                        catch (Exception ex)
+                        {
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Error, $"UnpairDeviceWithResultAsync inner exception: {ex.Message}");
+                            return DeviceOperationResult.Failed(ex.Message);
+                        }
+                    }, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, $"UnpairDeviceWithResultAsync cancelled for {address:X12}");
                     return DeviceOperationResult.Cancelled();
                 }
                 finally
