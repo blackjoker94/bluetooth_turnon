@@ -839,6 +839,7 @@ namespace bluetooth_turnon.Services
                             if (unpairedAny || alreadyUnpaired)
                             {
                                 _deviceEnumerator?.EvictDeviceFromCaches(address);
+                                _batteryService?.EvictDevice(address);
                             }
 
                             if (unpairedAny)

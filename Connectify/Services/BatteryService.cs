@@ -119,6 +119,14 @@ namespace bluetooth_turnon.Services
             }
         }
 
+        public void EvictDevice(ulong address)
+        {
+            if (address == 0) return;
+            HandleDeviceDisconnected(address);
+            _batteryCache.TryRemove(address, out _);
+            _pnpInstanceIdCache.TryRemove(address.ToString("X12"), out _);
+        }
+
         public void HandleAdapterTurnedOff()
         {
             lock (_batteryRetryLock)
@@ -722,9 +730,24 @@ namespace bluetooth_turnon.Services
                     var cachedDev = _getCachedBleDevice(bluetoothAddress);
                     if (cachedDev != null)
                     {
-                        bleDevice = cachedDev;
-                        isCachedHandle = true;
-                        AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"    Battery GATT: Reusing tracked handle for {bluetoothAddress:X12} ('{bleDevice.Name}')");
+                        try
+                        {
+                            string cachedName = cachedDev.Name;
+                            var _ = cachedDev.ConnectionStatus;
+                            bleDevice = cachedDev;
+                            isCachedHandle = true;
+                            AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Debug, $"    Battery GATT: Reusing tracked handle for {bluetoothAddress:X12} ('{cachedName}')");
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            bleDevice = null;
+                            isCachedHandle = false;
+                        }
+                        catch (COMException)
+                        {
+                            bleDevice = null;
+                            isCachedHandle = false;
+                        }
                     }
                 }
 

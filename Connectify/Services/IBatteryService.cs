@@ -15,6 +15,7 @@ namespace bluetooth_turnon.Services
 
         int? GetEffectiveBattery(ulong address);
         void HandleDeviceDisconnected(ulong address);
+        void EvictDevice(ulong address);
         void HandleAdapterTurnedOff();
         void ClearAll();
         void ScheduleDeferredBatteryQuery(ulong address, string deviceName, bool isClassicOnly = false, bool immediate = false);
