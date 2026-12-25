@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <!-- Obsidian squircle background vertical gradient (#101420 to #1B2338) -->
+    <linearGradient id="tile-bg" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B2338"/>
+      <stop offset="100%" stop-color="#101420"/>
+    </linearGradient>
+
+    <!-- Crisp 1px subtle inner top highlight rim -->
+    <linearGradient id="tile-rim" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.25"/>
+    </linearGradient>
+
+    <!-- Vibrant electric blue (#2563EB) to luminous cyan (#22D3EE) -->
+    <linearGradient id="mark-grad" x1="56" y1="56" x2="204" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+
+    <linearGradient id="node-grad" x1="120" y1="115" x2="146" y2="141" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Windows 11 Obsidian Squircle Tile (22% corner radius) -->
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#tile-bg)"/>
+  <rect x="12.5" y="12.5" width="231" height="231" rx="51.5" stroke="url(#tile-rim)" stroke-width="1.5"/>
+
+  <!-- Optically Centered Geometric "C" Monogram (110° right opening) -->
+  <path
+    d="M 169.8 75.5 A 64 64 0 1 0 169.8 180.5"
+    stroke="url(#mark-grad)"
+    stroke-width="22"
+    stroke-linecap="round"
+  />
+
+  <!-- Integrated Central Connection Node -->
+  <circle cx="133" cy="128" r="12" fill="url(#node-grad)"/>
+
+  <!-- Concentric Wireless Signal Arcs Cleanly Nested Inside Opening -->
+  <path
+    d="M 161.8 109.9 A 34 34 0 0 1 161.8 146.1"
+    stroke="#38BDF8"
+    stroke-width="13"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 183.3 99.0 A 58 58 0 0 1 183.3 157.0"
+    stroke="#22D3EE"
+    stroke-width="13"
+    stroke-linecap="round"
+  />
+</svg>

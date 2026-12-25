@@ -1,0 +1,610 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connectify — Popup Menus &amp; System Tray Suite</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'desktop-backdrop': '#080A0E',
+        'window-border': '#2A2D3E',
+        'footer-bg': '#0C0E14',
+        'footer-border': '#1E2230',
+        'primary': '#3B82F6',
+        'on-primary': '#080A0E',
+        'primary-soft': '#1E3A5F',
+        'on-primary-soft': '#F1F5F9',
+        'primary-tint': '#172554',
+        'primary-text': '#60A5FA',
+        'auto-bg': '#1E293B',
+        'auto-text': '#93C5FD',
+        'emerald': '#34D399',
+        'amber': '#FBBF24',
+        'coral': '#F87171',
+        'danger-surface': '#1F151A',
+        'danger-border': '#7F1D1D',
+        'menu-surface': '#1A1E2C',
+        'menu-border': '#2F364E',
+        'dark-surface': '#0F1117',
+        'dark-on-surface': '#F1F5F9',
+        'dark-surface-elevated': '#171A24',
+        'dark-border-elevated': '#252A3A',
+        'dark-card-connected': '#1B1F2E',
+        'dark-border-connected': '#2C354D',
+        'dark-card-disconnected': '#141720',
+        'dark-border-disconnected': '#1F2332',
+        'dark-card-hover': '#212638',
+        'dark-border-hover': '#3A4666',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-on-surface-muted': '#64748B',
+        'desktop-backdrop-matte': '#07080C',
+        'titlebar-hover': '#1E2333',
+        'close-hover': '#3B1F26',
+        'hero-logo-bg': '#101422',
+        'hero-logo-border': '#2A3550',
+        'hero-divider': '#222738',
+        'toggle-active': '#2563EB',
+        'btn-pair-bg': '#1E2436',
+        'btn-pair-border': '#2D3752',
+        'btn-pair-text': '#E2E8F0',
+        'btn-refresh-bg': '#1A1F2E',
+        'btn-refresh-border': '#283046',
+        'ring-purple-bg': '#2E1065',
+        'ring-purple-border': '#8B5CF6',
+        'ring-green-bg': '#064E3B',
+        'toggle-off-track': '#2A3042',
+        'danger-card-bg': '#1C1419',
+        'danger-card-border': '#5C242B',
+        'danger-title': '#FCA5A5',
+        'danger-btn-bg': '#2B171D',
+        'danger-btn-border': '#EF4444',
+        'status-red-bg': '#2A151A',
+        'toggle-red-track': '#382026',
+        'empty-dashed-border': '#262C3E',
+        'status-neutral-bg': '#1E222E',
+        'toggle-disabled-track': '#232734',
+        'toggle-disabled-thumb': '#475569',
+        'status-amber-bg': '#2B2312',
+        'modal-border': '#2E3548',
+        'btn-cancel-bg': '#1E2333',
+        'btn-cancel-border': '#2F374E',
+        'btn-cancel-text': '#CBD5E1',
+        'badge-amber-bg': '#2D2310',
+        'note-amber-bg': '#241E11',
+        'btn-amber-bg': '#D97706',
+        'badge-cobalt-bg': '#132342',
+        'badge-red-bg': '#2B1519',
+        'btn-red-bg': '#DC2626',
+        'overlay-dim': '#000000',
+        'menu-hover-bg': '#252C42',
+        'menu-divider': '#282F45',
+        'tray-badge-bg': '#131722',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'card-gap': '10px',
+        'card-pad': '12px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'section': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'caption': ['"Inter"', 'sans-serif'],
+        'badge': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'title-sm': ['13.5px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-mono': ['12px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'section-header': ['12px', { lineHeight: '14px', letterSpacing: '0.08em', fontWeight: '700' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'caption-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+        'badge-xs': ['12px', { lineHeight: '12px', letterSpacing: '0.04em', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'toggle-slide': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'toggle-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'toggle-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    .menu-elevation {
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body class="bg-desktop-backdrop-matte text-dark-on-surface font-body antialiased min-h-[1024px] p-gutter-lg" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <div class="max-w-[1280px] mx-auto flex flex-col gap-gutter-lg">
+
+    <!-- Sheet Header -->
+    <header class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-footer-border pb-gutter-md">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-md bg-hero-logo-bg border border-hero-logo-border flex items-center justify-center shrink-0">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="24" height="24" alt aria-hidden="true" class="w-6 h-6">
+        </div>
+        <div>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">Connectify — Popup Menus &amp; System Tray Suite</h1>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Custom dark-mode WinForms ContextMenuStrip surfaces, system tray hierarchy, and dynamic taskbar battery icons.</p>
+        </div>
+      </div>
+      <span data-design-text-token="label-mono" class="font-label text-label-mono px-3 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-dark-on-surface-variant">Solid Surfaces • No Backdrop Blur</span>
+    </header>
+
+    <!-- Top Row: Device Context Menu + System Tray Right-Click Menu & Submenus -->
+    <main class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+      <!-- SECTION 1: DEVICE CARD CONTEXT MENU + EMPTY-AREA MENU (4 cols) -->
+      <section aria-labelledby="section-context-menu" class="lg:col-span-4 bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2 border-b border-footer-border pb-3">
+          <div>
+            <h2 id="section-context-menu" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">1. Context Menus</h2>
+            <p data-design-text-token="caption-xs" class="font-caption text-caption-xs text-dark-on-surface-variant mt-1">Device card (<code class="font-mono text-dark-on-surface">⋮</code>) &amp; empty-area right-click</p>
+          </div>
+          <span data-design-text-token="label-mono" class="font-label text-label-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-primary-text">252px</span>
+        </div>
+
+        <!-- Stage showing trigger context + 252px menu + companion empty-area menu -->
+        <div class="bg-desktop-backdrop rounded-DEFAULT border border-dark-border-disconnected p-4 flex flex-col items-center gap-4 min-h-[380px] justify-center">
+          <!-- Device Card Context Menu Group -->
+          <div class="flex flex-col items-end gap-2 w-full max-w-[272px]">
+            <!-- Mini Anchor Snippet (Device Card Top-Right Trigger) -->
+            <div class="w-full bg-dark-card-connected border border-dark-border-connected rounded-md px-3 py-2 flex items-center justify-between">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-emerald shrink-0"></span>
+                <span class="text-[12.5px] font-semibold text-dark-on-surface truncate">Sony WH-1000XM5</span>
+              </div>
+              <button type="button" aria-label="Device options" class="w-6 h-6 rounded-sm bg-menu-hover-bg border border-menu-border flex items-center justify-center text-dark-on-surface">
+                <span class="material-symbols-outlined text-[16px]">more_vert</span>
+              </button>
+            </div>
+
+            <!-- 252px Device Card Context Menu -->
+            <div role="menu" aria-label="Device card context menu" class="w-[252px] bg-menu-surface border border-menu-border rounded-DEFAULT p-2 menu-elevation flex flex-col gap-1">
+              <!-- Item 1: Hovered State -->
+              <button type="button" role="menuitem" class="w-full flex items-center gap-2 px-3 py-2 rounded-sm bg-menu-hover-bg text-left transition-colors">
+                <span class="material-symbols-outlined text-[16px] text-dark-on-surface shrink-0">link_off</span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface whitespace-nowrap">Disconnect</span>
+              </button>
+
+              <!-- Item 2: Checked Auto-Connect -->
+              <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full flex items-center gap-2 px-3 py-2 rounded-sm hover:bg-menu-hover-bg text-left transition-colors">
+                <span class="material-symbols-outlined text-[16px] text-primary shrink-0">check</span>
+                <span class="text-[12.5px] font-normal text-btn-pair-text whitespace-nowrap">Auto-Connect on Startup / Wake</span>
+              </button>
+
+              <!-- 1px Divider -->
+              <div role="separator" class="h-px bg-menu-divider mx-1"></div>
+
+              <!-- Item 3: Destructive -->
+              <button type="button" role="menuitem" class="w-full flex items-center gap-2 px-3 py-2 rounded-sm hover:bg-danger-surface text-left transition-colors">
+                <span class="material-symbols-outlined text-[16px] text-coral shrink-0">delete_outline</span>
+                <span class="text-[12.5px] font-medium text-coral whitespace-nowrap">Remove / Unpair Device…</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Companion Empty-Area Right-Click Menu -->
+          <div class="w-full max-w-[272px] flex flex-col items-start gap-1.5 pt-1 border-t border-footer-border">
+            <span class="text-[12px] font-medium text-dark-on-surface-variant">Empty-Area Right-Click Menu</span>
+            <div role="menu" aria-label="Empty area context menu" class="w-[208px] bg-menu-surface border border-menu-border rounded-DEFAULT p-2 menu-elevation flex flex-col gap-1">
+              <button type="button" role="menuitem" class="w-full flex items-center gap-2 px-3 py-2 rounded-sm bg-menu-hover-bg text-left transition-colors">
+                <span class="material-symbols-outlined text-[16px] text-primary-text shrink-0">add</span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface whitespace-nowrap">Pair New Device…</span>
+              </button>
+              <button type="button" role="menuitem" class="w-full flex items-center gap-2 px-3 py-2 rounded-sm hover:bg-menu-hover-bg text-left transition-colors">
+                <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant shrink-0">refresh</span>
+                <span class="text-[12.5px] font-normal text-btn-pair-text whitespace-nowrap">Refresh Devices</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Token Legend -->
+        <div class="flex flex-wrap items-center gap-3 text-[12px] text-dark-on-surface-variant pt-1">
+          <span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-menu-surface border border-menu-border"></span>Surface <code class="font-mono text-dark-on-surface">#1A1E2C</code></span>
+          <span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-menu-hover-bg"></span>Hover <code class="font-mono text-dark-on-surface">#252C42</code></span>
+        </div>
+      </section>
+
+      <!-- SECTION 2: WINDOWS SYSTEM TRAY RIGHT-CLICK MENU + CASCADING SUBMENUS (8 cols) -->
+      <section aria-labelledby="section-tray-menu" class="lg:col-span-8 bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2 border-b border-footer-border pb-3">
+          <div>
+            <h2 id="section-tray-menu" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">2. Windows System Tray Right-Click Menu &amp; Cascading Submenus</h2>
+            <p data-design-text-token="caption-xs" class="font-caption text-caption-xs text-dark-on-surface-variant mt-1">260px primary tray menu + 244px Settings submenu + 136px Low-Battery Alerts threshold submenu</p>
+          </div>
+          <span data-design-text-token="label-mono" class="font-label text-label-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-primary-text">Native 3-Level</span>
+        </div>
+
+        <!-- Stage showing Primary Tray Menu + Settings Submenu + Threshold Submenu -->
+        <div class="bg-desktop-backdrop rounded-DEFAULT border border-dark-border-disconnected p-4 min-h-[380px] flex flex-wrap items-center justify-center gap-3">
+
+          <!-- PRIMARY TRAY MENU (260px) -->
+          <div role="menu" aria-label="System tray context menu" class="w-[260px] bg-menu-surface border border-menu-border rounded-DEFAULT p-2 menu-elevation flex flex-col gap-1 shrink-0">
+            <!-- Show Connectify -->
+            <button type="button" role="menuitem" class="w-full flex items-center justify-between px-3 py-2 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="text-[12.5px] font-bold text-dark-on-surface">Show Connectify</span>
+              <span class="text-[12px] font-mono text-dark-on-surface-variant">Ctrl+Alt+B</span>
+            </button>
+
+            <!-- Bluetooth: On -->
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full flex items-center gap-2 px-3 py-1 rounded-sm hover:bg-menu-hover-bg text-left h-8">
+              <span class="w-4 flex items-center justify-center shrink-0">
+                <span class="w-2 h-2 rounded-full bg-primary"></span>
+              </span>
+              <span class="text-[12.5px] font-semibold text-primary-text">Bluetooth: On</span>
+            </button>
+
+            <div role="separator" class="h-px bg-menu-divider mx-1"></div>
+
+            <!-- Quick Device Rows (compact 32px rows) -->
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full h-8 flex items-center justify-between px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-emerald shrink-0">check</span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface truncate">Sony WH-1000XM5</span>
+              </span>
+              <span class="text-[12px] font-semibold text-emerald tabular-nums ml-2 shrink-0">92%</span>
+            </button>
+
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full h-8 flex items-center justify-between px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-emerald shrink-0">check</span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface truncate">soundcore R50i</span>
+              </span>
+              <span class="text-[12px] font-semibold text-amber tabular-nums ml-2 shrink-0">40%</span>
+            </button>
+
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full h-8 flex items-center justify-between px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-emerald shrink-0">check</span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface truncate">MX Master 3S</span>
+              </span>
+              <span class="text-[12px] font-semibold text-coral tabular-nums ml-2 shrink-0">14%</span>
+            </button>
+
+            <button type="button" role="menuitemcheckbox" aria-checked="false" class="w-full h-8 flex items-center justify-between px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2 min-w-0">
+                <span class="w-4 shrink-0"></span>
+                <span class="text-[12.5px] font-normal text-dark-on-surface-variant truncate">Omar&#39;s M31</span>
+              </span>
+            </button>
+
+            <div role="separator" class="h-px bg-menu-divider mx-1"></div>
+
+            <!-- Pair New Device -->
+            <button type="button" role="menuitem" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="material-symbols-outlined text-[16px] text-primary-text shrink-0">add</span>
+              <span class="text-[12.5px] font-medium text-btn-pair-text">Pair New Device…</span>
+            </button>
+
+            <!-- Settings (Active/Highlighted pointing to Submenu) -->
+            <button type="button" role="menuitem" aria-haspopup="true" aria-expanded="true" class="w-full h-8 flex items-center justify-between px-3 rounded-sm bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[16px] text-dark-on-surface shrink-0">settings</span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface">Settings</span>
+              </span>
+              <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant">chevron_right</span>
+            </button>
+
+            <div role="separator" class="h-px bg-menu-divider mx-1"></div>
+
+            <!-- Exit -->
+            <button type="button" role="menuitem" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="w-4 shrink-0"></span>
+              <span class="text-[12.5px] font-normal text-dark-on-surface-variant">Exit</span>
+            </button>
+          </div>
+
+          <!-- FLOATING SETTINGS SUBMENU (244px, aligned beside Settings) -->
+          <div role="menu" aria-label="Settings submenu" class="w-[244px] bg-menu-surface border border-menu-border rounded-DEFAULT p-2 menu-elevation flex flex-col gap-1 shrink-0">
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="material-symbols-outlined text-[16px] text-primary shrink-0">check</span>
+              <span class="text-[12.5px] font-normal text-btn-pair-text">Start with Windows</span>
+            </button>
+
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full h-8 flex items-center justify-between px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[16px] text-primary shrink-0">check</span>
+                <span class="text-[12.5px] font-normal text-btn-pair-text">Global Hotkey</span>
+              </span>
+              <span class="text-[12px] font-mono text-dark-on-surface-variant">Ctrl+Alt+B</span>
+            </button>
+
+            <button type="button" role="menuitemcheckbox" aria-checked="true" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="material-symbols-outlined text-[16px] text-primary shrink-0">check</span>
+              <span class="text-[12.5px] font-normal text-btn-pair-text">Tray Battery Badge</span>
+            </button>
+
+            <!-- Low-Battery Alerts (Active row opening 3rd-level cascading submenu) -->
+            <button type="button" role="menuitem" aria-haspopup="true" aria-expanded="true" class="w-full h-8 flex items-center justify-between px-3 rounded-sm bg-menu-hover-bg text-left">
+              <span class="flex items-center gap-2 min-w-0">
+                <span class="w-4 shrink-0"></span>
+                <span class="text-[12.5px] font-medium text-dark-on-surface truncate">Low-Battery Alerts (20%)</span>
+              </span>
+              <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant shrink-0">chevron_right</span>
+            </button>
+
+            <button type="button" role="menuitemcheckbox" aria-checked="false" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="w-4 shrink-0"></span>
+              <span class="text-[12.5px] font-normal text-dark-on-surface-variant">Automatic Radio Bounce</span>
+            </button>
+
+            <div role="separator" class="h-px bg-menu-divider mx-1"></div>
+
+            <button type="button" role="menuitem" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-danger-surface text-left">
+              <span class="material-symbols-outlined text-[16px] text-coral shrink-0">restart_alt</span>
+              <span class="text-[12.5px] font-medium text-coral">Reset Bluetooth</span>
+            </button>
+          </div>
+
+          <!-- 3RD-LEVEL CASCADING SUBMENU: LOW-BATTERY ALERTS (136px) -->
+          <div role="menu" aria-label="Low-Battery Alerts threshold submenu" class="w-[136px] bg-menu-surface border border-menu-border rounded-DEFAULT p-2 menu-elevation flex flex-col gap-1 shrink-0">
+            <button type="button" role="menuitemradio" aria-checked="false" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="w-4 shrink-0"></span>
+              <span class="text-[12.5px] font-normal text-dark-on-surface-variant">Off</span>
+            </button>
+            <button type="button" role="menuitemradio" aria-checked="false" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="w-4 shrink-0"></span>
+              <span class="text-[12.5px] font-normal text-btn-pair-text tabular-nums">15%</span>
+            </button>
+            <button type="button" role="menuitemradio" aria-checked="true" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm bg-menu-hover-bg text-left">
+              <span class="material-symbols-outlined text-[16px] text-primary shrink-0">check</span>
+              <span class="text-[12.5px] font-semibold text-dark-on-surface tabular-nums">20%</span>
+            </button>
+            <button type="button" role="menuitemradio" aria-checked="false" class="w-full h-8 flex items-center gap-2 px-3 rounded-sm hover:bg-menu-hover-bg text-left">
+              <span class="w-4 shrink-0"></span>
+              <span class="text-[12.5px] font-normal text-btn-pair-text tabular-nums">25%</span>
+            </button>
+          </div>
+
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 text-[12px] text-dark-on-surface-variant pt-1">
+          <span>Pure WinForms <code class="font-mono text-dark-on-surface">ToolStripMenuItem</code> hierarchy • Live battery % (<span class="text-emerald font-medium">High</span> • <span class="text-amber font-medium">Medium</span> • <span class="text-coral font-medium">Critical</span>).</span>
+          <span>Compact row height: <code class="font-mono text-dark-on-surface">32px</code></span>
+        </div>
+      </section>
+    </main>
+
+    <!-- SECTION 3: WINDOWS TASKBAR SYSTEM TRAY ICON SUITE -->
+    <section aria-labelledby="section-tray-icons" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-footer-border pb-3">
+        <div>
+          <h2 id="section-tray-icons" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">3. Windows Taskbar System Tray Icon Suite</h2>
+          <p data-design-text-token="caption-xs" class="font-caption text-caption-xs text-dark-on-surface-variant mt-1">Crisp 20×20 taskbar tray glyphs &amp; dynamic lowest-battery badge tiles (zoomed inspection + live taskbar strip)</p>
+        </div>
+        <span data-design-text-token="label-mono" class="font-label text-label-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-dark-on-surface-variant">Uniform 20×20 • 6 States</span>
+      </div>
+
+      <!-- 6 Zoomed Icon Spec Cards (including 100% 3-digit test) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+
+        <!-- Icon 1: Bluetooth Enabled (Idle) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col items-center text-center gap-3">
+          <div class="w-16 h-16 rounded-md bg-desktop-backdrop border border-dark-border-disconnected flex items-center justify-center">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="44" height="44" alt="Bluetooth Enabled icon" class="w-11 h-11">
+          </div>
+          <div>
+            <p class="text-[13px] font-semibold text-dark-on-surface">1. Enabled (Idle)</p>
+            <p class="text-[12px] text-dark-on-surface-variant mt-1">Cobalt-to-cyan mark</p>
+          </div>
+        </div>
+
+        <!-- Icon 2: Bluetooth Disabled / No Adapter (Exact Slashed Monogram + Cutout Gap) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col items-center text-center gap-3">
+          <div class="w-16 h-16 rounded-md bg-desktop-backdrop border border-dark-border-disconnected flex items-center justify-center">
+            <svg width="44" height="44" viewBox="0 0 256 256" fill="none" aria-label="Bluetooth Disabled icon" class="w-11 h-11">
+              <path d="M 182.0 60.8 A 82 82 0 1 0 182.0 195.2" stroke="#64748B" stroke-width="28" stroke-linecap="round"></path>
+              <circle cx="135" cy="128" r="15" fill="#64748B"></circle>
+              <path d="M 172.3 104.7 A 44 44 0 0 1 172.3 151.3" stroke="#64748B" stroke-width="16" stroke-linecap="round"></path>
+              <path d="M 199.1 91.0 A 74 74 0 0 1 199.1 165.0" stroke="#64748B" stroke-width="16" stroke-linecap="round"></path>
+              <line x1="42" y1="214" x2="214" y2="42" stroke="#080A0E" stroke-width="34" stroke-linecap="round"></line>
+              <line x1="42" y1="214" x2="214" y2="42" stroke="#94A3B8" stroke-width="18" stroke-linecap="round"></line>
+            </svg>
+          </div>
+          <div>
+            <p class="text-[13px] font-semibold text-dark-on-surface">2. Disabled / Off</p>
+            <p class="text-[12px] text-dark-on-surface-variant mt-1">Slate <code class="font-mono">#64748B</code> + cutout</p>
+          </div>
+        </div>
+
+        <!-- Icon 3: Dynamic Battery Badge (Full 100% 3-Digit Test) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col items-center text-center gap-3">
+          <div class="w-16 h-16 rounded-md bg-desktop-backdrop border border-dark-border-disconnected flex items-center justify-center">
+            <div class="w-14 h-14 rounded-DEFAULT bg-tray-badge-bg border-2 border-emerald flex flex-col items-center justify-between pt-2 pb-2 px-1.5">
+              <span class="text-[18px] leading-none font-bold text-dark-on-surface tabular-nums tracking-tight">100</span>
+              <div class="w-full h-1 rounded-full bg-dark-surface-elevated overflow-hidden">
+                <div class="h-full bg-emerald rounded-full" style="width: 100%"></div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <p class="text-[13px] font-semibold text-dark-on-surface">3. Full (100%)</p>
+            <p class="text-[12px] text-emerald font-mono mt-1">3-digit unclipped</p>
+          </div>
+        </div>
+
+        <!-- Icon 4: Dynamic Battery Badge (High 92%) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col items-center text-center gap-3">
+          <div class="w-16 h-16 rounded-md bg-desktop-backdrop border border-dark-border-disconnected flex items-center justify-center">
+            <div class="w-14 h-14 rounded-DEFAULT bg-tray-badge-bg border-2 border-emerald flex flex-col items-center justify-between pt-2 pb-2 px-2">
+              <span class="text-[22px] leading-none font-bold text-dark-on-surface tabular-nums">92</span>
+              <div class="w-full h-1 rounded-full bg-dark-surface-elevated overflow-hidden">
+                <div class="h-full bg-emerald rounded-full" style="width: 92%"></div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <p class="text-[13px] font-semibold text-dark-on-surface">4. High (92%)</p>
+            <p class="text-[12px] text-emerald font-mono mt-1">#34D399 • 92% bar</p>
+          </div>
+        </div>
+
+        <!-- Icon 5: Dynamic Battery Badge (Medium 40%) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col items-center text-center gap-3">
+          <div class="w-16 h-16 rounded-md bg-desktop-backdrop border border-dark-border-disconnected flex items-center justify-center">
+            <div class="w-14 h-14 rounded-DEFAULT bg-tray-badge-bg border-2 border-amber flex flex-col items-center justify-between pt-2 pb-2 px-2">
+              <span class="text-[22px] leading-none font-bold text-dark-on-surface tabular-nums">40</span>
+              <div class="w-full h-1 rounded-full bg-dark-surface-elevated overflow-hidden">
+                <div class="h-full bg-amber rounded-full" style="width: 40%"></div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <p class="text-[13px] font-semibold text-dark-on-surface">5. Medium (40%)</p>
+            <p class="text-[12px] text-amber font-mono mt-1">#FBBF24 • 40% bar</p>
+          </div>
+        </div>
+
+        <!-- Icon 6: Dynamic Battery Badge (Critical 14%) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col items-center text-center gap-3">
+          <div class="w-16 h-16 rounded-md bg-desktop-backdrop border border-dark-border-disconnected flex items-center justify-center">
+            <div class="w-14 h-14 rounded-DEFAULT bg-tray-badge-bg border-2 border-coral flex flex-col items-center justify-between pt-2 pb-2 px-2">
+              <span class="text-[22px] leading-none font-bold text-dark-on-surface tabular-nums">14</span>
+              <div class="w-full h-1 rounded-full bg-dark-surface-elevated overflow-hidden">
+                <div class="h-full bg-coral rounded-full" style="width: 14%"></div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <p class="text-[13px] font-semibold text-dark-on-surface">6. Critical (14%)</p>
+            <p class="text-[12px] text-coral font-mono mt-1">#F87171 • 14% bar</p>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Actual-Size Windows 11 Dark Taskbar Strip (Uniform 20x20 Scale) -->
+      <div class="bg-desktop-backdrop border border-dark-border-disconnected rounded-md p-3 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[12px] font-semibold text-dark-on-surface-variant">Live Windows 11 Dark Taskbar Preview (Uniform 20×20px Tray Scale)</span>
+          <span class="text-[12px] font-mono text-dark-on-surface-variant">Tray Overflow &amp; Notification Area</span>
+        </div>
+
+        <div class="w-full h-12 bg-footer-bg border border-footer-border rounded-sm px-4 flex items-center justify-between">
+          <!-- Left: Windows Start + Search placeholder -->
+          <div class="flex items-center gap-3">
+            <div class="w-7 h-7 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated flex items-center justify-center">
+              <span class="material-symbols-outlined text-[16px] text-primary-text">grid_view</span>
+            </div>
+            <span class="text-[12px] text-dark-on-surface-variant hidden sm:inline">Windows 11 Dark Taskbar</span>
+          </div>
+
+          <!-- Right: All 6 Uniform 20x20 Tray Icons side-by-side + System Clock -->
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant mr-1">keyboard_arrow_up</span>
+
+            <!-- Actual-size uniform 20x20 tray icons cluster -->
+            <div class="flex items-center gap-3 px-3 py-1 rounded-sm bg-dark-surface border border-dark-border-disconnected">
+              <!-- 1. Idle (20x20) -->
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="20" height="20" alt="Idle tray icon" style="width: 20px; height: 20px;" title="Enabled (Idle)">
+
+              <!-- 2. Disabled (20x20) -->
+              <svg width="20" height="20" viewBox="0 0 256 256" fill="none" aria-label="Disabled tray icon" style="width: 20px; height: 20px;">
+                <title>Disabled / No Adapter</title>
+                <path d="M 182.0 60.8 A 82 82 0 1 0 182.0 195.2" stroke="#64748B" stroke-width="28" stroke-linecap="round"></path>
+                <circle cx="135" cy="128" r="15" fill="#64748B"></circle>
+                <path d="M 172.3 104.7 A 44 44 0 0 1 172.3 151.3" stroke="#64748B" stroke-width="16" stroke-linecap="round"></path>
+                <path d="M 199.1 91.0 A 74 74 0 0 1 199.1 165.0" stroke="#64748B" stroke-width="16" stroke-linecap="round"></path>
+                <line x1="42" y1="214" x2="214" y2="42" stroke="#0F1117" stroke-width="34" stroke-linecap="round"></line>
+                <line x1="42" y1="214" x2="214" y2="42" stroke="#94A3B8" stroke-width="18" stroke-linecap="round"></line>
+              </svg>
+
+              <!-- 3. 100% Badge (20x20) -->
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-label="100% Battery tray icon" style="width: 20px; height: 20px;">
+                <title>100% Battery</title>
+                <rect x="0.75" y="0.75" width="18.5" height="18.5" rx="3" fill="#131722" stroke="#34D399" stroke-width="1.5"></rect>
+                <text x="10" y="11.5" text-anchor="middle" fill="#F1F5F9" font-family="Inter, sans-serif" font-size="7.5" font-weight="700">100</text>
+                <rect x="3" y="14.5" width="14" height="2" rx="1" fill="#34D399"></rect>
+              </svg>
+
+              <!-- 4. 92% Badge (20x20) -->
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-label="92% Battery tray icon" style="width: 20px; height: 20px;">
+                <title>92% Battery</title>
+                <rect x="0.75" y="0.75" width="18.5" height="18.5" rx="3" fill="#131722" stroke="#34D399" stroke-width="1.5"></rect>
+                <text x="10" y="11.5" text-anchor="middle" fill="#F1F5F9" font-family="Inter, sans-serif" font-size="8.5" font-weight="700">92</text>
+                <rect x="3" y="14.5" width="14" height="2" rx="1" fill="#171A24"></rect>
+                <rect x="3" y="14.5" width="12.8" height="2" rx="1" fill="#34D399"></rect>
+              </svg>
+
+              <!-- 5. 40% Badge (20x20) -->
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-label="40% Battery tray icon" style="width: 20px; height: 20px;">
+                <title>40% Battery</title>
+                <rect x="0.75" y="0.75" width="18.5" height="18.5" rx="3" fill="#131722" stroke="#FBBF24" stroke-width="1.5"></rect>
+                <text x="10" y="11.5" text-anchor="middle" fill="#F1F5F9" font-family="Inter, sans-serif" font-size="8.5" font-weight="700">40</text>
+                <rect x="3" y="14.5" width="14" height="2" rx="1" fill="#171A24"></rect>
+                <rect x="3" y="14.5" width="5.6" height="2" rx="1" fill="#FBBF24"></rect>
+              </svg>
+
+              <!-- 6. 14% Badge (20x20) -->
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-label="14% Battery tray icon" style="width: 20px; height: 20px;">
+                <title>14% Battery</title>
+                <rect x="0.75" y="0.75" width="18.5" height="18.5" rx="3" fill="#131722" stroke="#F87171" stroke-width="1.5"></rect>
+                <text x="10" y="11.5" text-anchor="middle" fill="#F1F5F9" font-family="Inter, sans-serif" font-size="8.5" font-weight="700">14</text>
+                <rect x="3" y="14.5" width="14" height="2" rx="1" fill="#171A24"></rect>
+                <rect x="3" y="14.5" width="2.5" height="2" rx="1" fill="#F87171"></rect>
+              </svg>
+            </div>
+
+            <!-- Windows Quick Settings & Clock -->
+            <div class="flex items-center gap-2 pl-2 text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[16px]">wifi</span>
+              <span class="material-symbols-outlined text-[16px]">volume_up</span>
+              <div class="flex flex-col items-end leading-tight pl-1">
+                <span class="text-[12px] font-medium text-dark-on-surface tabular-nums">4:27 PM</span>
+                <span class="text-[12px] text-dark-on-surface-variant tabular-nums">12/25/2026</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+
+</body></html>

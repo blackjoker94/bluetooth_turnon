@@ -1,0 +1,304 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connectify — Brand Mark &amp; Windows 11 Icon Presentation Board</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'desktop-backdrop': '#080A0E',
+        'window-border': '#2A2D3E',
+        'footer-bg': '#0C0E14',
+        'footer-border': '#1E2230',
+        'primary': '#3B82F6',
+        'on-primary': '#080A0E',
+        'primary-soft': '#1E3A5F',
+        'on-primary-soft': '#F1F5F9',
+        'primary-tint': '#172554',
+        'primary-text': '#60A5FA',
+        'auto-bg': '#1E293B',
+        'auto-text': '#93C5FD',
+        'emerald': '#34D399',
+        'amber': '#FBBF24',
+        'coral': '#F87171',
+        'danger-surface': '#1F151A',
+        'danger-border': '#7F1D1D',
+        'menu-surface': '#1A1E2C',
+        'menu-border': '#2F364E',
+        'dark-surface': '#0F1117',
+        'dark-on-surface': '#F1F5F9',
+        'dark-surface-elevated': '#171A24',
+        'dark-border-elevated': '#252A3A',
+        'dark-card-connected': '#1B1F2E',
+        'dark-border-connected': '#2C354D',
+        'dark-card-disconnected': '#141720',
+        'dark-border-disconnected': '#1F2332',
+        'dark-card-hover': '#212638',
+        'dark-border-hover': '#3A4666',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-on-surface-muted': '#64748B',
+        'desktop-backdrop-matte': '#07080C',
+        'titlebar-hover': '#1E2333',
+        'close-hover': '#3B1F26',
+        'hero-logo-bg': '#101422',
+        'hero-logo-border': '#2A3550',
+        'hero-divider': '#222738',
+        'toggle-active': '#2563EB',
+        'btn-pair-bg': '#1E2436',
+        'btn-pair-border': '#2D3752',
+        'btn-pair-text': '#E2E8F0',
+        'btn-refresh-bg': '#1A1F2E',
+        'btn-refresh-border': '#283046',
+        'ring-purple-bg': '#2E1065',
+        'ring-purple-border': '#8B5CF6',
+        'ring-green-bg': '#064E3B',
+        'toggle-off-track': '#2A3042',
+        'danger-card-bg': '#1C1419',
+        'danger-card-border': '#5C242B',
+        'danger-title': '#FCA5A5',
+        'danger-btn-bg': '#2B171D',
+        'danger-btn-border': '#EF4444',
+        'status-red-bg': '#2A151A',
+        'toggle-red-track': '#382026',
+        'empty-dashed-border': '#262C3E',
+        'status-neutral-bg': '#1E222E',
+        'toggle-disabled-track': '#232734',
+        'toggle-disabled-thumb': '#475569',
+        'status-amber-bg': '#2B2312',
+        'modal-border': '#2E3548',
+        'btn-cancel-bg': '#1E2333',
+        'btn-cancel-border': '#2F374E',
+        'btn-cancel-text': '#CBD5E1',
+        'badge-amber-bg': '#2D2310',
+        'note-amber-bg': '#241E11',
+        'btn-amber-bg': '#D97706',
+        'badge-cobalt-bg': '#132342',
+        'badge-red-bg': '#2B1519',
+        'btn-red-bg': '#DC2626',
+        'overlay-dim': '#000000',
+        'menu-hover-bg': '#252C42',
+        'menu-divider': '#282F45',
+        'tray-badge-bg': '#131722',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'card-gap': '10px',
+        'card-pad': '12px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'section': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'caption': ['"Inter"', 'sans-serif'],
+        'badge': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'title-sm': ['13.5px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-mono': ['12px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'section-header': ['12px', { lineHeight: '14px', letterSpacing: '0.08em', fontWeight: '700' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'caption-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+        'badge-xs': ['12px', { lineHeight: '12px', letterSpacing: '0.04em', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'toggle-slide': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'toggle-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'toggle-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-desktop-backdrop-matte text-dark-on-surface font-body antialiased min-h-[1024px] p-gutter-lg" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <div class="max-w-[1280px] mx-auto flex flex-col gap-gutter-lg">
+
+    <!-- Presentation Header -->
+    <header class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-footer-border pb-gutter-md">
+      <div class="flex items-center gap-3">
+        <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="32" height="32" alt="Connectify monogram" class="w-8 h-8 shrink-0">
+        <div>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">Connectify — Logo &amp; Windows 11 Application Icon Board</h1>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Geometric “C” + central connection node + concentric signal arcs • Electric Cobalt (#2563EB) to Luminous Cyan (#22D3EE)</p>
+        </div>
+      </div>
+      <span data-design-text-token="label-mono" class="font-label text-label-mono px-3 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-dark-on-surface-variant">Windows 11 Fluent • 16px–256px</span>
+    </header>
+
+    <!-- TOP ROW: 3 PRIMARY DELIVERABLE VARIANTS -->
+    <main class="grid grid-cols-1 lg:grid-cols-3 gap-gutter-lg">
+
+      <!-- 1. WINDOWS APP ICON (.ico / Taskbar / Start Menu) -->
+      <section aria-labelledby="variant-1" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between border-b border-footer-border pb-3">
+          <div>
+            <h2 id="variant-1" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">1. Windows App Icon (.ico)</h2>
+            <p class="text-[12px] text-dark-on-surface-variant mt-1">Taskbar, Desktop &amp; Start Menu tile</p>
+          </div>
+          <span class="text-[12px] font-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-primary-text">Squircle 22%</span>
+        </div>
+
+        <div class="bg-desktop-backdrop border border-dark-border-disconnected rounded-DEFAULT p-6 flex items-center justify-center min-h-[220px]">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="168" height="168" alt="Connectify Windows 11 App Icon" style="width: 168px; height: 168px;">
+        </div>
+
+        <div class="flex flex-col gap-1 text-[12px] text-dark-on-surface-variant">
+          <p>Obsidian squircle (<code class="font-mono text-dark-on-surface">#101420 → #1B2338</code>) with 1px top inner specular rim.</p>
+          <div class="flex items-center gap-3 pt-1">
+            <span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm" style="background-color: #2563EB;"></span><code class="font-mono text-dark-on-surface">#2563EB</code></span>
+            <span class="inline-flex items-center gap-2"><span class="w-3 h-3 rounded-sm" style="background-color: #22D3EE;"></span><code class="font-mono text-dark-on-surface">#22D3EE</code></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. IN-APP HEADER LOGO MARK (Transparent PNG) -->
+      <section aria-labelledby="variant-2" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between border-b border-footer-border pb-3">
+          <div>
+            <h2 id="variant-2" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">2. In-App Header Logo Mark</h2>
+            <p class="text-[12px] text-dark-on-surface-variant mt-1">100% transparent background (no box)</p>
+          </div>
+          <span class="text-[12px] font-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-primary-text">Transparent</span>
+        </div>
+
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-DEFAULT p-6 flex flex-col items-center justify-center gap-4 min-h-[220px]">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="136" height="136" alt="Connectify Transparent Header Logo Mark" style="width: 136px; height: 136px;">
+          <div class="flex items-center gap-2 px-3 py-1 rounded-sm bg-dark-surface border border-footer-border">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="18" height="18" alt aria-hidden="true" style="width: 18px; height: 18px;">
+            <span class="text-[12px] font-semibold text-dark-on-surface-variant">Connectify</span>
+          </div>
+        </div>
+
+        <p class="text-[12px] text-dark-on-surface-variant">Sits seamlessly on <code class="font-mono text-dark-on-surface">#171A24</code> cards &amp; <code class="font-mono text-dark-on-surface">#0F1117</code> title bar at 18px–36px.</p>
+      </section>
+
+      <!-- 3. MUTED / BLUETOOTH-OFF TRAY VARIANT -->
+      <section aria-labelledby="variant-3" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between border-b border-footer-border pb-3">
+          <div>
+            <h2 id="variant-3" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">3. Muted / Bluetooth-Off Tray</h2>
+            <p class="text-[12px] text-dark-on-surface-variant mt-1">Flat cool-slate + minimal diagonal slash</p>
+          </div>
+          <span class="text-[12px] font-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-dark-on-surface-variant">#64748B</span>
+        </div>
+
+        <div class="bg-desktop-backdrop border border-dark-border-disconnected rounded-DEFAULT p-6 flex items-center justify-center min-h-[220px]">
+          <svg width="136" height="136" viewBox="0 0 256 256" fill="none" aria-label="Connectify Bluetooth-Off Muted Tray Icon" style="width: 136px; height: 136px;">
+            <path d="M 182.0 60.8 A 82 82 0 1 0 182.0 195.2" stroke="#64748B" stroke-width="28" stroke-linecap="round"></path>
+            <circle cx="135" cy="128" r="15" fill="#64748B"></circle>
+            <path d="M 172.3 104.7 A 44 44 0 0 1 172.3 151.3" stroke="#64748B" stroke-width="16" stroke-linecap="round"></path>
+            <path d="M 199.1 91.0 A 74 74 0 0 1 199.1 165.0" stroke="#64748B" stroke-width="16" stroke-linecap="round"></path>
+            <!-- Knockout gap outline underneath slash -->
+            <line x1="42" y1="214" x2="214" y2="42" stroke="#080A0E" stroke-width="34" stroke-linecap="round"></line>
+            <!-- Crisp diagonal slash -->
+            <line x1="42" y1="214" x2="214" y2="42" stroke="#94A3B8" stroke-width="18" stroke-linecap="round"></line>
+          </svg>
+        </div>
+
+        <p class="text-[12px] text-dark-on-surface-variant">Used in Windows system tray &amp; hero card when Bluetooth radio is disabled or missing.</p>
+      </section>
+
+    </main>
+
+    <!-- 4. SCALE LEGIBILITY TEST STRIP (256px, 64px, 32px, 16px on Dark & Light Taskbars) -->
+    <section aria-labelledby="variant-4" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-footer-border pb-3">
+        <div>
+          <h2 id="variant-4" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">4. Scale Legibility Test Strip (256px • 64px • 32px • 16px)</h2>
+          <p class="text-[12px] text-dark-on-surface-variant mt-1">Verified across Windows 11 Dark (<code class="font-mono text-dark-on-surface">#121218</code>) and Light (<code class="font-mono text-dark-on-surface">#F3F3F3</code>) taskbar surfaces</p>
+        </div>
+        <span data-design-text-token="label-mono" class="font-label text-label-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-emerald">All Resolutions Crisp</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+        <!-- DARK TASKBAR (#121218) -->
+        <div class="rounded-md border border-dark-border-elevated p-5 flex flex-col gap-4" style="background-color: #121218;">
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold text-dark-on-surface">Windows 11 Dark Taskbar</span>
+            <span class="text-[12px] font-mono text-dark-on-surface-variant">#121218</span>
+          </div>
+
+          <div class="flex flex-wrap items-end justify-around gap-4 py-3">
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="128" height="128" alt="256px scale preview" style="width: 128px; height: 128px;">
+              <span class="text-[12px] font-mono text-dark-on-surface-variant">256px (.ico)</span>
+            </div>
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="64" height="64" alt="64px scale preview" style="width: 64px; height: 64px;">
+              <span class="text-[12px] font-mono text-dark-on-surface-variant">64px</span>
+            </div>
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="32" height="32" alt="32px scale preview" style="width: 32px; height: 32px;">
+              <span class="text-[12px] font-mono text-dark-on-surface-variant">32px</span>
+            </div>
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="16" height="16" alt="16px scale preview" style="width: 16px; height: 16px;">
+              <span class="text-[12px] font-mono text-dark-on-surface-variant">16px</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- LIGHT TASKBAR (#F3F3F3) -->
+        <div class="rounded-md border border-dark-border-elevated p-5 flex flex-col gap-4" style="background-color: #F3F3F3;">
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold" style="color: #0F172A;">Windows 11 Light Taskbar</span>
+            <span class="text-[12px] font-mono" style="color: #334155;">#F3F3F3</span>
+          </div>
+
+          <div class="flex flex-wrap items-end justify-around gap-4 py-3">
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="128" height="128" alt="256px scale preview on light" style="width: 128px; height: 128px;">
+              <span class="text-[12px] font-mono" style="color: #334155;">256px (.ico)</span>
+            </div>
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="64" height="64" alt="64px scale preview on light" style="width: 64px; height: 64px;">
+              <span class="text-[12px] font-mono" style="color: #334155;">64px</span>
+            </div>
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="32" height="32" alt="32px scale preview on light" style="width: 32px; height: 32px;">
+              <span class="text-[12px] font-mono" style="color: #334155;">32px</span>
+            </div>
+            <div class="flex flex-col items-center gap-2">
+              <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIE9ic2lkaWFuIHNxdWlyY2xlIGJhY2tncm91bmQgdmVydGljYWwgZ3JhZGllbnQgKCMxMDE0MjAgdG8gIzFCMjMzOCkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtYmciIHgxPSIxMjgiIHkxPSIxMiIgeDI9IjEyOCIgeTI9IjI0NCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMUIyMzM4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzEwMTQyMCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KCiAgICA8IS0tIENyaXNwIDFweCBzdWJ0bGUgaW5uZXIgdG9wIGhpZ2hsaWdodCByaW0gLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUtcmltIiB4MT0iMTI4IiB5MT0iMTIiIHgyPSIxMjgiIHkyPSIyNDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIgc3RvcC1vcGFjaXR5PSIwLjIwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzUlIiBzdG9wLWNvbG9yPSIjRkZGRkZGIiBzdG9wLW9wYWNpdHk9IjAuMDUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPCEtLSBWaWJyYW50IGVsZWN0cmljIGJsdWUgKCMyNTYzRUIpIHRvIGx1bWlub3VzIGN5YW4gKCMyMkQzRUUpIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtYXJrLWdyYWQiIHgxPSI1NiIgeTE9IjU2IiB4Mj0iMjA0IiB5Mj0iMjAwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMyNTYzRUIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1NSUiIHN0b3AtY29sb3I9IiMzOEJERjgiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgoKICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibm9kZS1ncmFkIiB4MT0iMTIwIiB5MT0iMTE1IiB4Mj0iMTQ2IiB5Mj0iMTQxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM2MEE1RkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMjJEM0VFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KCiAgPCEtLSBXaW5kb3dzIDExIE9ic2lkaWFuIFNxdWlyY2xlIFRpbGUgKDIyJSBjb3JuZXIgcmFkaXVzKSAtLT4KICA8cmVjdCB4PSIxMiIgeT0iMTIiIHdpZHRoPSIyMzIiIGhlaWdodD0iMjMyIiByeD0iNTIiIGZpbGw9InVybCgjdGlsZS1iZykiLz4KICA8cmVjdCB4PSIxMi41IiB5PSIxMi41IiB3aWR0aD0iMjMxIiBoZWlnaHQ9IjIzMSIgcng9IjUxLjUiIHN0cm9rZT0idXJsKCN0aWxlLXJpbSkiIHN0cm9rZS13aWR0aD0iMS41Ii8+CgogIDwhLS0gT3B0aWNhbGx5IENlbnRlcmVkIEdlb21ldHJpYyAiQyIgTW9ub2dyYW0gKDExMMKwIHJpZ2h0IG9wZW5pbmcpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE2OS44IDc1LjUgQSA2NCA2NCAwIDEgMCAxNjkuOCAxODAuNSIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyMiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTMzIiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNjEuOCAxMDkuOSBBIDM0IDM0IDAgMCAxIDE2MS44IDE0Ni4xIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxMyIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE4My4zIDk5LjAgQSA1OCA1OCAwIDAgMSAxODMuMyAxNTcuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTMiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="16" height="16" alt="16px scale preview on light" style="width: 16px; height: 16px;">
+              <span class="text-[12px] font-mono" style="color: #334155;">16px</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </div>
+
+
+</body></html>

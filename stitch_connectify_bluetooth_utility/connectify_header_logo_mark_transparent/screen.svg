@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <!-- Vibrant electric blue (#2563EB) to luminous cyan (#22D3EE) -->
+    <linearGradient id="mark-grad" x1="36" y1="36" x2="220" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+
+    <linearGradient id="node-grad" x1="120" y1="113" x2="150" y2="143" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Optically Centered Geometric "C" Monogram (110° right opening, 100% transparent background) -->
+  <path
+    d="M 182.0 60.8 A 82 82 0 1 0 182.0 195.2"
+    stroke="url(#mark-grad)"
+    stroke-width="28"
+    stroke-linecap="round"
+  />
+
+  <!-- Integrated Central Connection Node -->
+  <circle cx="135" cy="128" r="15" fill="url(#node-grad)"/>
+
+  <!-- Concentric Wireless Signal Arcs Cleanly Nested Inside Opening -->
+  <path
+    d="M 172.3 104.7 A 44 44 0 0 1 172.3 151.3"
+    stroke="#38BDF8"
+    stroke-width="16"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 199.1 91.0 A 74 74 0 0 1 199.1 165.0"
+    stroke="#22D3EE"
+    stroke-width="16"
+    stroke-linecap="round"
+  />
+</svg>

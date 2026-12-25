@@ -1,0 +1,498 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connectify — Device Category Icons &amp; Inline Battery Spec</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'desktop-backdrop': '#080A0E',
+        'window-border': '#2A2D3E',
+        'footer-bg': '#0C0E14',
+        'footer-border': '#1E2230',
+        'primary': '#3B82F6',
+        'on-primary': '#080A0E',
+        'primary-soft': '#1E3A5F',
+        'on-primary-soft': '#F1F5F9',
+        'primary-tint': '#172554',
+        'primary-text': '#60A5FA',
+        'auto-bg': '#1E293B',
+        'auto-text': '#93C5FD',
+        'emerald': '#34D399',
+        'amber': '#FBBF24',
+        'coral': '#F87171',
+        'danger-surface': '#1F151A',
+        'danger-border': '#7F1D1D',
+        'menu-surface': '#1A1E2C',
+        'menu-border': '#2F364E',
+        'dark-surface': '#0F1117',
+        'dark-on-surface': '#F1F5F9',
+        'dark-surface-elevated': '#171A24',
+        'dark-border-elevated': '#252A3A',
+        'dark-card-connected': '#1B1F2E',
+        'dark-border-connected': '#2C354D',
+        'dark-card-disconnected': '#141720',
+        'dark-border-disconnected': '#1F2332',
+        'dark-card-hover': '#212638',
+        'dark-border-hover': '#3A4666',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-on-surface-muted': '#64748B',
+        'desktop-backdrop-matte': '#07080C',
+        'titlebar-hover': '#1E2333',
+        'close-hover': '#3B1F26',
+        'hero-logo-bg': '#101422',
+        'hero-logo-border': '#2A3550',
+        'hero-divider': '#222738',
+        'toggle-active': '#2563EB',
+        'btn-pair-bg': '#1E2436',
+        'btn-pair-border': '#2D3752',
+        'btn-pair-text': '#E2E8F0',
+        'btn-refresh-bg': '#1A1F2E',
+        'btn-refresh-border': '#283046',
+        'ring-purple-bg': '#2E1065',
+        'ring-purple-border': '#8B5CF6',
+        'ring-green-bg': '#064E3B',
+        'toggle-off-track': '#2A3042',
+        'danger-card-bg': '#1C1419',
+        'danger-card-border': '#5C242B',
+        'danger-title': '#FCA5A5',
+        'danger-btn-bg': '#2B171D',
+        'danger-btn-border': '#EF4444',
+        'status-red-bg': '#2A151A',
+        'toggle-red-track': '#382026',
+        'empty-dashed-border': '#262C3E',
+        'status-neutral-bg': '#1E222E',
+        'toggle-disabled-track': '#232734',
+        'toggle-disabled-thumb': '#475569',
+        'status-amber-bg': '#2B2312',
+        'modal-border': '#2E3548',
+        'btn-cancel-bg': '#1E2333',
+        'btn-cancel-border': '#2F374E',
+        'btn-cancel-text': '#CBD5E1',
+        'badge-amber-bg': '#2D2310',
+        'note-amber-bg': '#241E11',
+        'btn-amber-bg': '#D97706',
+        'badge-cobalt-bg': '#132342',
+        'badge-red-bg': '#2B1519',
+        'btn-red-bg': '#DC2626',
+        'overlay-dim': '#000000',
+        'menu-hover-bg': '#252C42',
+        'menu-divider': '#282F45',
+        'tray-badge-bg': '#131722',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'card-gap': '10px',
+        'card-pad': '12px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'section': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'caption': ['"Inter"', 'sans-serif'],
+        'badge': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'title-sm': ['13.5px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-mono': ['12px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'section-header': ['12px', { lineHeight: '14px', letterSpacing: '0.08em', fontWeight: '700' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'caption-xs': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+        'badge-xs': ['12px', { lineHeight: '12px', letterSpacing: '0.04em', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'toggle-slide': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'toggle-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'toggle-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <style>
+    .icon-svg {
+      width: 22px;
+      height: 22px;
+      stroke: #F1F5F9;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+    .icon-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body class="bg-desktop-backdrop-matte text-dark-on-surface font-body antialiased min-h-[1024px] p-gutter-lg" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <div class="max-w-[1280px] mx-auto flex flex-col gap-gutter-lg">
+
+    <!-- Sheet Header -->
+    <header class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-footer-border pb-gutter-md">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-md bg-hero-logo-bg border border-hero-logo-border flex items-center justify-center shrink-0">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMjU2IDI1NiIgZmlsbD0ibm9uZSI+CiAgPGRlZnM+CiAgICA8IS0tIFZpYnJhbnQgZWxlY3RyaWMgYmx1ZSAoIzI1NjNFQikgdG8gbHVtaW5vdXMgY3lhbiAoIzIyRDNFRSkgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1hcmstZ3JhZCIgeDE9IjM2IiB5MT0iMzYiIHgyPSIyMjAiIHkyPSIyMjAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzI1NjNFQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjU1JSIgc3RvcC1jb2xvcj0iIzM4QkRGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJub2RlLWdyYWQiIHgxPSIxMjAiIHkxPSIxMTMiIHgyPSIxNTAiIHkyPSIxNDMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzYwQTVGQSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyMkQzRUUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgoKICA8IS0tIE9wdGljYWxseSBDZW50ZXJlZCBHZW9tZXRyaWMgIkMiIE1vbm9ncmFtICgxMTDCsCByaWdodCBvcGVuaW5nLCAxMDAlIHRyYW5zcGFyZW50IGJhY2tncm91bmQpIC0tPgogIDxwYXRoCiAgICBkPSJNIDE4Mi4wIDYwLjggQSA4MiA4MiAwIDEgMCAxODIuMCAxOTUuMiIKICAgIHN0cm9rZT0idXJsKCNtYXJrLWdyYWQpIgogICAgc3Ryb2tlLXdpZHRoPSIyOCIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgoKICA8IS0tIEludGVncmF0ZWQgQ2VudHJhbCBDb25uZWN0aW9uIE5vZGUgLS0+CiAgPGNpcmNsZSBjeD0iMTM1IiBjeT0iMTI4IiByPSIxNSIgZmlsbD0idXJsKCNub2RlLWdyYWQpIi8+CgogIDwhLS0gQ29uY2VudHJpYyBXaXJlbGVzcyBTaWduYWwgQXJjcyBDbGVhbmx5IE5lc3RlZCBJbnNpZGUgT3BlbmluZyAtLT4KICA8cGF0aAogICAgZD0iTSAxNzIuMyAxMDQuNyBBIDQ0IDQ0IDAgMCAxIDE3Mi4zIDE1MS4zIgogICAgc3Ryb2tlPSIjMzhCREY4IgogICAgc3Ryb2tlLXdpZHRoPSIxNiIKICAgIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIKICAvPgogIDxwYXRoCiAgICBkPSJNIDE5OS4xIDkxLjAgQSA3NCA3NCAwIDAgMSAxOTkuMSAxNjUuMCIKICAgIHN0cm9rZT0iIzIyRDNFRSIKICAgIHN0cm9rZS13aWR0aD0iMTYiCiAgICBzdHJva2UtbGluZWNhcD0icm91bmQiCiAgLz4KPC9zdmc+Cg==" width="24" height="24" alt aria-hidden="true" class="w-6 h-6">
+        </div>
+        <div>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-on-surface">Connectify — Device Category Icons &amp; Inline Battery Spec</h1>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">12 monochrome Fluent/Lucide vector category badges (44×44px) and GDI+ custom-painted inline battery indicator.</p>
+        </div>
+      </div>
+      <span data-design-text-token="label-mono" class="font-label text-label-mono px-3 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-dark-on-surface-variant">1.75px Stroke • Anti-Aliased Vector</span>
+    </header>
+
+    <!-- PART 1: 12 DEVICE CATEGORY ICON BADGES (4x3 Grid) + 13th Disconnected Reference -->
+    <section aria-labelledby="part-1-title" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-footer-border pb-3">
+        <div>
+          <h2 id="part-1-title" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">Part 1 — 12 Device Category Icon Badges (4×3 Grid)</h2>
+          <p data-design-text-token="caption-xs" class="font-caption text-caption-xs text-dark-on-surface-variant mt-1">44×44px circular badge • 16% tinted fill • 1.5px tinted ring • 22×22px <code class="font-mono text-dark-on-surface">#F1F5F9</code> icon (1.75px stroke)</p>
+        </div>
+        <span data-design-text-token="label-mono" class="font-label text-label-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-primary-text">12 Categories + Disconnected Ref</span>
+      </div>
+
+      <!-- 4x3 Grid -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+
+        <!-- 1. Earbuds -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(96, 165, 250, 0.16); border: 1.5px solid #60A5FA;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <path d="M7 6a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h1V6H7Z"></path>
+              <path d="M8 14v5"></path>
+              <path d="M17 6a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3h-1V6h1Z"></path>
+              <path d="M16 14v5"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">1. Earbuds</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Wireless in-ear pair</p>
+            <p class="text-[12px] font-mono text-primary-text mt-1">#60A5FA</p>
+          </div>
+        </div>
+
+        <!-- 2. Headphones (NO mic boom) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(96, 165, 250, 0.16); border: 1.5px solid #60A5FA;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <path d="M4 14v-2a8 8 0 0 1 16 0v2"></path>
+              <rect x="3" y="13" width="4" height="7" rx="2"></rect>
+              <rect x="17" y="13" width="4" height="7" rx="2"></rect>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">2. Headphones</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Over-ear (no boom)</p>
+            <p class="text-[12px] font-mono text-primary-text mt-1">#60A5FA</p>
+          </div>
+        </div>
+
+        <!-- 3. Headset (WITH slim boom mic) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(96, 165, 250, 0.16); border: 1.5px solid #60A5FA;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <path d="M4 13v-2a8 8 0 0 1 16 0v2"></path>
+              <rect x="3" y="12" width="4" height="6" rx="2"></rect>
+              <rect x="17" y="12" width="4" height="6" rx="2"></rect>
+              <path d="M19 18v1a3 3 0 0 1-3 3h-3"></path>
+              <circle cx="12" cy="22" r="1"></circle>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">3. Headset</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Over-ear + boom mic</p>
+            <p class="text-[12px] font-mono text-primary-text mt-1">#60A5FA</p>
+          </div>
+        </div>
+
+        <!-- 4. Speaker -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(52, 211, 153, 0.16); border: 1.5px solid #34D399;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="5" y="3" width="14" height="18" rx="3"></rect>
+              <circle cx="12" cy="14" r="3.5"></circle>
+              <circle cx="12" cy="7.5" r="1"></circle>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">4. Speaker</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Portable BT speaker</p>
+            <p class="text-[12px] font-mono text-emerald mt-1">#34D399</p>
+          </div>
+        </div>
+
+        <!-- 5. Microphone -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(251, 146, 60, 0.16); border: 1.5px solid #FB923C;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="10" rx="3"></rect>
+              <path d="M5 10a7 7 0 0 0 14 0"></path>
+              <path d="M12 17v4"></path>
+              <path d="M8 21h8"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">5. Microphone</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Desk condenser mic</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #FB923C;">#FB923C</p>
+          </div>
+        </div>
+
+        <!-- 6. Mouse -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(192, 132, 252, 0.16); border: 1.5px solid #C084FC;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="6" y="3" width="12" height="18" rx="6"></rect>
+              <path d="M12 7v3"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">6. Mouse</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Sleek wireless mouse</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #C084FC;">#C084FC</p>
+          </div>
+        </div>
+
+        <!-- 7. Keyboard -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(192, 132, 252, 0.16); border: 1.5px solid #C084FC;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="2" y="6" width="20" height="12" rx="2.5"></rect>
+              <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01"></path>
+              <path d="M8 14h8"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">7. Keyboard</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Compact wireless</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #C084FC;">#C084FC</p>
+          </div>
+        </div>
+
+        <!-- 8. Controller -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(251, 113, 133, 0.16); border: 1.5px solid #FB7185;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <path d="M6 8h12a4 4 0 0 1 3.9 4.9l-.8 3.6a2.5 2.5 0 0 1-4.3 1.1L14.8 15H9.2l-2 2.6a2.5 2.5 0 0 1-4.3-1.1l-.8-3.6A4 4 0 0 1 6 8Z"></path>
+              <path d="M7.5 11.5h2M8.5 10.5v2"></path>
+              <circle cx="16" cy="11" r=".6" fill="#F1F5F9"></circle>
+              <circle cx="17.5" cy="12.5" r=".6" fill="#F1F5F9"></circle>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">8. Controller</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Gamepad / console</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #FB7185;">#FB7185</p>
+          </div>
+        </div>
+
+        <!-- 9. Smartphone -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(45, 212, 191, 0.16); border: 1.5px solid #2DD4BF;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="6" y="2.5" width="12" height="19" rx="2.5"></rect>
+              <path d="M10.5 18.5h3"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">9. Smartphone</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Bezel-less phone</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #2DD4BF;">#2DD4BF</p>
+          </div>
+        </div>
+
+        <!-- 10. Smartwatch -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(250, 204, 21, 0.16); border: 1.5px solid #FACC15;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="6.5" y="6.5" width="11" height="11" rx="3"></rect>
+              <path d="M9 6.5V3.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"></path>
+              <path d="M9 17.5v3a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-3"></path>
+              <path d="M12 10v2.5l1.5 1"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">10. Smartwatch</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Wearable with strap</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #FACC15;">#FACC15</p>
+          </div>
+        </div>
+
+        <!-- 11. Computer -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(147, 197, 253, 0.16); border: 1.5px solid #93C5FD;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <rect x="4" y="4.5" width="16" height="11" rx="2"></rect>
+              <path d="M2.5 19h19"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">11. Computer</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Laptop / PC display</p>
+            <p class="text-[12px] font-mono mt-1" style="color: #93C5FD;">#93C5FD</p>
+          </div>
+        </div>
+
+        <!-- 12. Generic Bluetooth / Audio Device -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex items-center gap-3">
+          <div class="icon-badge" style="background-color: rgba(148, 163, 184, 0.16); border: 1.5px solid #94A3B8;">
+            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+              <path d="M7 7l10 10-5 4V3l5 4L7 17"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">12. Generic Device</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Bluetooth / audio fallback</p>
+            <p class="text-[12px] font-mono text-dark-on-surface-variant mt-1">#94A3B8</p>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 13th Reference Circle: Disconnected State -->
+      <div class="bg-dark-card-disconnected border border-dark-border-disconnected rounded-md p-4 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-4">
+          <div class="icon-badge" style="background-color: rgba(71, 85, 105, 0.16); border: 1.5px solid #475569;">
+            <svg viewBox="0 0 24 24" class="icon-svg" style="opacity: 0.55;" aria-hidden="true">
+              <path d="M4 14v-2a8 8 0 0 1 16 0v2"></path>
+              <rect x="3" y="13" width="4" height="7" rx="2"></rect>
+              <rect x="17" y="13" width="4" height="7" rx="2"></rect>
+            </svg>
+          </div>
+          <div>
+            <p class="text-[13.5px] font-semibold text-dark-on-surface">13. Disconnected State Reference</p>
+            <p class="text-[12px] text-dark-on-surface-variant">Any category icon rendered at <code class="font-mono text-dark-on-surface">55%</code> opacity inside muted <code class="font-mono text-dark-on-surface">#475569</code> ring (16% fill).</p>
+          </div>
+        </div>
+        <span data-design-text-token="label-mono" class="font-label text-label-mono px-3 py-1 rounded-sm bg-dark-surface border border-dark-border-elevated text-dark-on-surface-variant">Ring: #475569 • Icon: 55% Opacity</span>
+      </div>
+    </section>
+
+    <!-- PART 2: INLINE BATTERY INDICATOR COMPONENT SPEC -->
+    <section aria-labelledby="part-2-title" class="bg-dark-surface border border-window-border rounded-md p-5 flex flex-col gap-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-footer-border pb-3">
+        <div>
+          <h2 id="part-2-title" data-design-text-token="section-header" class="font-section text-section-header uppercase text-dark-on-surface-variant">Part 2 — Inline Battery Indicator Component Spec (GDI+ Custom Paint)</h2>
+          <p data-design-text-token="caption-xs" class="font-caption text-caption-xs text-dark-on-surface-variant mt-1">Replaces vertical battery PNGs • Bold <code class="font-mono text-dark-on-surface">tabular-nums</code> label + <code class="font-mono text-dark-on-surface">42×5px</code> rounded bar (<code class="font-mono text-dark-on-surface">#252B3D</code> track)</p>
+        </div>
+        <span data-design-text-token="label-mono" class="font-label text-label-mono px-2 py-1 rounded-sm bg-dark-surface-elevated border border-dark-border-elevated text-primary-text">42×5px Bar • 4 States</span>
+      </div>
+
+      <!-- 4 Horizontal States Side by Side -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+
+        <!-- State 1: High (85-100%) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold text-dark-on-surface">High (85–100%)</span>
+            <span class="text-[12px] font-mono text-emerald">#34D399</span>
+          </div>
+          <!-- Simulated Card Right Slot -->
+          <div class="bg-dark-card-connected border border-dark-border-connected rounded-DEFAULT px-3 py-3 flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-dark-on-surface-variant truncate">WH-1000XM5</span>
+            <div class="flex flex-col items-end gap-1 shrink-0">
+              <span class="text-[12.5px] font-bold text-emerald tabular-nums leading-none">92%</span>
+              <div class="rounded-full overflow-hidden" style="width: 42px; height: 5px; background-color: #252B3D;">
+                <div class="h-full rounded-full" style="width: 92%; background-color: #34D399;"></div>
+              </div>
+            </div>
+          </div>
+          <p class="text-[12px] text-dark-on-surface-variant">92% fill in <code class="font-mono text-dark-on-surface">#34D399</code></p>
+        </div>
+
+        <!-- State 2: Medium (21-84%) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold text-dark-on-surface">Medium (21–84%)</span>
+            <span class="text-[12px] font-mono text-amber">#FBBF24</span>
+          </div>
+          <div class="bg-dark-card-connected border border-dark-border-connected rounded-DEFAULT px-3 py-3 flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-dark-on-surface-variant truncate">soundcore R50i</span>
+            <div class="flex flex-col items-end gap-1 shrink-0">
+              <span class="text-[12.5px] font-bold text-amber tabular-nums leading-none">40%</span>
+              <div class="rounded-full overflow-hidden" style="width: 42px; height: 5px; background-color: #252B3D;">
+                <div class="h-full rounded-full" style="width: 40%; background-color: #FBBF24;"></div>
+              </div>
+            </div>
+          </div>
+          <p class="text-[12px] text-dark-on-surface-variant">40% fill in <code class="font-mono text-dark-on-surface">#FBBF24</code></p>
+        </div>
+
+        <!-- State 3: Critical (0-20%) -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold text-dark-on-surface">Critical (0–20%)</span>
+            <span class="text-[12px] font-mono text-coral">#F87171</span>
+          </div>
+          <div class="bg-dark-card-connected border border-dark-border-connected rounded-DEFAULT px-3 py-3 flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-dark-on-surface-variant truncate">MX Master 3S</span>
+            <div class="flex flex-col items-end gap-1 shrink-0">
+              <div class="flex items-center gap-1">
+                <span class="w-1.5 h-1.5 rounded-full bg-coral shrink-0" title="Low-battery alert"></span>
+                <span class="text-[12.5px] font-bold text-coral tabular-nums leading-none">14%</span>
+              </div>
+              <div class="rounded-full overflow-hidden" style="width: 42px; height: 5px; background-color: #252B3D;">
+                <div class="h-full rounded-full" style="width: 14%; background-color: #F87171;"></div>
+              </div>
+            </div>
+          </div>
+          <p class="text-[12px] text-dark-on-surface-variant">14% fill + low-battery alert dot</p>
+        </div>
+
+        <!-- State 4: Unavailable / Unsupported BLE -->
+        <div class="bg-dark-surface-elevated border border-dark-border-elevated rounded-md p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold text-dark-on-surface">Unavailable / BLE</span>
+            <span class="text-[12px] font-mono text-dark-on-surface-variant">Hidden</span>
+          </div>
+          <div class="bg-dark-card-connected border border-dark-border-connected rounded-DEFAULT px-3 py-3 flex items-center justify-between">
+            <span class="text-[12.5px] font-medium text-dark-on-surface-variant truncate">Keychron K2</span>
+            <div class="h-6 flex items-center justify-end shrink-0" aria-label="Battery telemetry unavailable">
+              <!-- Intentionally empty right slot: never renders 0% or N/A -->
+            </div>
+          </div>
+          <p class="text-[12px] text-dark-on-surface-variant">Empty slot — never shows 0% or N/A</p>
+        </div>
+
+      </div>
+    </section>
+
+  </div>
+
+
+</body></html>
