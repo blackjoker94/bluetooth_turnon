@@ -1,33 +1,546 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Windows.Forms;
+using bluetooth_turnon.UI;
 
 namespace bluetooth_turnon
 {
     /// <summary>
-    /// Holds the control references for an individual device card in the list.
+    /// Holds the control reference and live state for an individual device card in the list.
     /// Preserved across refreshes to eliminate handle churn and flicker.
     /// </summary>
     public sealed class DeviceCardView
     {
         public ulong Address;
         public DeviceInfo BoundDevice;
-        public Panel Card;
-        public Panel IconPanel;
-        public PictureBox IconBox;
-        public Label NameLabel;
-        public Label TypeLabel;
-        public PictureBox BatteryBox;
-        public Label BatteryLabel;
+        public Control Card;
         public Color AccentColor;
         public Color BaseBgColor;
         public Color HoverBgColor;
         public bool IsHovered;
         public bool HasBattery;
+
+        internal DeviceCardControl CardControl => Card as DeviceCardControl;
+
+        public void SetFeedbackOverride(string text, Color color, bool isInFlight, bool isErrorHold)
+        {
+            CardControl?.SetFeedbackOverride(text, color, isInFlight, isErrorHold);
+        }
+
+        public void ClearFeedbackOverride()
+        {
+            CardControl?.ClearFeedbackOverride();
+        }
     }
 
     /// <summary>
-    /// Factory for creating and updating device card views with consistent styling and double buffering.
+    /// Double-buffered owner-drawn Fluent Dark device card (replaces 7 child WinForms controls
+    /// with a single crisp GDI+ surface: rounded border, tinted icon ring, AUTO pill,
+    /// inline 42x5px battery bar, critical dot, and interactive overflow trigger).
+    /// </summary>
+    internal sealed class DeviceCardControl : Control
+    {
+        private readonly DeviceCardView _owner;
+        private DeviceViewModel _vm;
+        private bool _isHovered;
+        private bool _isOverflowHovered;
+        private bool _isPressed;
+        private string _overrideText;
+        private Color _overrideColor;
+        private bool _overrideInFlight;
+        private bool _overrideError;
+        private bool _hasOverride;
+
+        public event Action<DeviceCardView> CardClicked;
+        public event Action<DeviceCardView, Point> OverflowClicked;
+        public event Action<DeviceCardView, Point> RightClicked;
+
+        public DeviceCardControl(DeviceCardView owner, DeviceViewModel vm)
+        {
+            _owner = owner;
+            _vm = vm;
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.SupportsTransparentBackColor,
+                true);
+            BackColor = ConnectifyTheme.WindowBg;
+            Cursor = Cursors.Hand;
+            TabStop = true;
+        }
+
+        public void UpdateModel(DeviceViewModel vm)
+        {
+            _vm = vm;
+            // Clear stale override when view model brings matching authoritative state
+            if (!vm.IsInFlight && !vm.IsErrorHold)
+            {
+                _hasOverride = false;
+                _overrideText = null;
+                _overrideInFlight = false;
+                _overrideError = false;
+            }
+            Invalidate();
+        }
+
+        public void SetFeedbackOverride(string text, Color color, bool isInFlight, bool isErrorHold)
+        {
+            _hasOverride = !string.IsNullOrEmpty(text);
+            _overrideText = text;
+            _overrideColor = color;
+            _overrideInFlight = isInFlight;
+            _overrideError = isErrorHold;
+            if (isInFlight) _isOverflowHovered = false;
+            Invalidate();
+        }
+
+        public void ClearFeedbackOverride()
+        {
+            if (!_hasOverride) return;
+            _hasOverride = false;
+            _overrideText = null;
+            _overrideInFlight = false;
+            _overrideError = false;
+            Invalidate();
+        }
+
+        private Rectangle GetOverflowRect()
+        {
+            float scale = ConnectifyTheme.GetScaleFactor(this);
+            int w = ConnectifyTheme.Scale(24f, scale);
+            int h = ConnectifyTheme.Scale(28f, scale);
+            int rightPad = ConnectifyTheme.Scale(8f, scale);
+            return new Rectangle(Math.Max(0, Width - rightPad - w), (Height - h) / 2, w, h);
+        }
+
+        private bool EffectiveInFlight => _hasOverride ? _overrideInFlight : (_vm != null && _vm.IsInFlight);
+        private bool EffectiveError => _hasOverride ? _overrideError : (_vm != null && _vm.IsErrorHold);
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _isHovered = true;
+            _owner.IsHovered = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _isHovered = false;
+            _isOverflowHovered = false;
+            _isPressed = false;
+            _owner.IsHovered = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool ov = !EffectiveInFlight && GetOverflowRect().Contains(e.Location);
+            if (ov != _isOverflowHovered)
+            {
+                _isOverflowHovered = ov;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                _isPressed = true;
+                Focus();
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            bool wasPressed = _isPressed;
+            _isPressed = false;
+            Invalidate();
+            base.OnMouseUp(e);
+
+            if (e.Button == MouseButtons.Right)
+            {
+                if (ClientRectangle.Contains(e.Location))
+                {
+                    RightClicked?.Invoke(_owner, Cursor.Position);
+                }
+                return;
+            }
+
+            if (wasPressed && e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location))
+            {
+                var ovRect = GetOverflowRect();
+                if (ovRect.Contains(e.Location))
+                {
+                    if (!EffectiveInFlight)
+                    {
+                        Point anchor = PointToScreen(new Point(ovRect.Right, ovRect.Bottom + 4));
+                        OverflowClicked?.Invoke(_owner, anchor);
+                    }
+                    return;
+                }
+
+                CardClicked?.Invoke(_owner);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+            {
+                e.Handled = true;
+                CardClicked?.Invoke(_owner);
+            }
+            else if (e.KeyCode == Keys.Apps || (e.Shift && e.KeyCode == Keys.F10))
+            {
+                if (!EffectiveInFlight)
+                {
+                    var ovRect = GetOverflowRect();
+                    Point anchor = PointToScreen(new Point(ovRect.Right, ovRect.Bottom + 4));
+                    OverflowClicked?.Invoke(_owner, anchor);
+                }
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(ConnectifyTheme.WindowBg);
+
+            if (_vm == null) return;
+
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            float scale = ConnectifyTheme.GetScaleFactor(this);
+            float radius = 12f * scale;
+            var cardRect = new RectangleF(0.5f, 0.5f, Math.Max(4f, Width - 1f), Math.Max(4f, Height - 1f));
+
+            bool isConnected = _vm.IsConnected;
+            bool isInFlight = EffectiveInFlight;
+            bool isError = EffectiveError;
+
+            Color topBg;
+            Color botBg;
+            Color borderColor;
+            Color ringColor;
+            Color iconColor;
+
+            if (isError)
+            {
+                topBg = ConnectifyTheme.CardErrorBg;
+                botBg = ConnectifyTheme.CardErrorBg;
+                borderColor = Color.FromArgb(105, ConnectifyTheme.Coral);
+                ringColor = ConnectifyTheme.Coral;
+                iconColor = ConnectifyTheme.Coral;
+            }
+            else if (isInFlight)
+            {
+                topBg = isConnected ? ConnectifyTheme.CardConnectedTop : ConnectifyTheme.CardDisconnected;
+                botBg = isConnected ? ConnectifyTheme.CardConnectedBottom : ConnectifyTheme.CardDisconnected;
+                borderColor = Color.FromArgb(105, ConnectifyTheme.Amber);
+                ringColor = ConnectifyTheme.Amber;
+                iconColor = ConnectifyTheme.Amber;
+            }
+            else if (_isHovered)
+            {
+                topBg = _isPressed ? ConnectifyTheme.CardConnectedTop : ConnectifyTheme.CardHoverTop;
+                botBg = _isPressed ? ConnectifyTheme.CardConnectedBottom : ConnectifyTheme.CardHoverBottom;
+                borderColor = ConnectifyTheme.CardHoverBorder;
+                ringColor = isConnected ? _vm.AccentColor : Color.FromArgb(0x64, 0x74, 0x8B);
+                iconColor = isConnected ? ConnectifyTheme.TextPrimary : Color.FromArgb(175, ConnectifyTheme.TextPrimary);
+            }
+            else if (isConnected)
+            {
+                topBg = ConnectifyTheme.CardConnectedTop;
+                botBg = ConnectifyTheme.CardConnectedBottom;
+                borderColor = ConnectifyTheme.CardConnectedBorder;
+                ringColor = _vm.AccentColor;
+                iconColor = ConnectifyTheme.TextPrimary;
+            }
+            else
+            {
+                topBg = ConnectifyTheme.CardDisconnected;
+                botBg = ConnectifyTheme.CardDisconnected;
+                borderColor = ConnectifyTheme.CardDisconnectedBorder;
+                ringColor = Color.FromArgb(0x47, 0x55, 0x69);
+                iconColor = Color.FromArgb(140, ConnectifyTheme.TextPrimary); // ~55% opacity per spec
+            }
+
+            // Card fill (solid / subtle vertical tonal gradient, no clashing left bar)
+            using (var cardPath = ConnectifyTheme.CreateRoundedRectPath(cardRect, radius))
+            using (var bgBrush = new LinearGradientBrush(cardRect, topBg, botBg, LinearGradientMode.Vertical))
+            {
+                bgBrush.WrapMode = WrapMode.TileFlipXY;
+                g.FillPath(bgBrush, cardPath);
+            }
+            ConnectifyTheme.DrawRoundedBorder(g, cardRect, radius, borderColor, 1f);
+
+            if (Focused && ShowFocusCues)
+            {
+                var focusRect = RectangleF.Inflate(cardRect, -1.5f, -1.5f);
+                ConnectifyTheme.DrawRoundedBorder(g, focusRect, Math.Max(2f, radius - 1f), Color.FromArgb(120, ConnectifyTheme.Primary), 1f);
+            }
+
+            // Left 44x44 category icon badge (16% tinted fill + 1.5px ring + 22x22 vector icon)
+            int padX = ConnectifyTheme.Scale(12f, scale);
+            int badgeSz = ConnectifyTheme.Scale(44f, scale);
+            var badgeRect = new RectangleF(padX, (Height - badgeSz) / 2f, badgeSz, badgeSz);
+
+            using (var badgeFill = new SolidBrush(Color.FromArgb(41, ringColor))) // 16% opacity
+            {
+                g.FillEllipse(badgeFill, badgeRect);
+            }
+            using (var ringPen = new Pen(ringColor, 1.5f * scale))
+            {
+                g.DrawEllipse(ringPen, badgeRect.X + 0.75f, badgeRect.Y + 0.75f, badgeRect.Width - 1.5f, badgeRect.Height - 1.5f);
+            }
+
+            float iconSz = 22f * scale;
+            var iconRect = new RectangleF(
+                badgeRect.X + (badgeRect.Width - iconSz) / 2f,
+                badgeRect.Y + (badgeRect.Height - iconSz) / 2f,
+                iconSz,
+                iconSz);
+            VectorIconRenderer.DrawDeviceCategoryIcon(g, iconRect, _vm.DeviceType, iconColor);
+
+            // Overflow trigger (⋮) — dimmed to 25% opacity during in-flight states
+            Rectangle ovRect = GetOverflowRect();
+            if (_isOverflowHovered && !isInFlight)
+            {
+                using (var ovPath = ConnectifyTheme.CreateRoundedRectPath(
+                    new RectangleF(ovRect.X, ovRect.Y, ovRect.Width, ovRect.Height),
+                    6f * scale))
+                using (var ovBrush = new SolidBrush(ConnectifyTheme.TitleBarHover))
+                {
+                    g.FillPath(ovBrush, ovPath);
+                }
+            }
+            Color ovColor = isInFlight
+                ? Color.FromArgb(64, ConnectifyTheme.TextSecondary) // 25% opacity when locked
+                : (_isOverflowHovered ? ConnectifyTheme.TextPrimary : ConnectifyTheme.TextMuted);
+            float ovGlyphSz = 16f * scale;
+            var ovGlyphRect = new RectangleF(
+                ovRect.X + (ovRect.Width - ovGlyphSz) / 2f,
+                ovRect.Y + (ovRect.Height - ovGlyphSz) / 2f,
+                ovGlyphSz,
+                ovGlyphSz);
+            VectorIconRenderer.DrawUiGlyph(g, ovGlyphRect, UiGlyph.MoreVert, ovColor);
+
+            // Right Battery Widget (ONLY when connected AND battery available AND not in-flight/error)
+            bool showBattery = isConnected && _vm.BatteryPercent.HasValue && !isInFlight && !isError;
+            int rightClusterLeft = ovRect.Left - ConnectifyTheme.Scale(6f, scale);
+
+            if (showBattery)
+            {
+                int barW = ConnectifyTheme.Scale(42f, scale);
+                int barH = Math.Max(4, ConnectifyTheme.Scale(5f, scale));
+                int battRight = ovRect.Left - ConnectifyTheme.Scale(8f, scale);
+                int battLeft = battRight - barW;
+                int blockH = ConnectifyTheme.Scale(26f, scale);
+                int blockTop = (Height - blockH) / 2;
+
+                string battText = _vm.BatteryText;
+                Color battColor = _vm.BatteryColor;
+
+                var textRect = new Rectangle(battLeft - ConnectifyTheme.Scale(14f, scale), blockTop - ConnectifyTheme.Scale(1f, scale), barW + ConnectifyTheme.Scale(14f, scale), ConnectifyTheme.Scale(17f, scale));
+                Size measuredPct = TextRenderer.MeasureText(g, battText, ConnectifyTheme.BatteryFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+                TextRenderer.DrawText(
+                    g,
+                    battText,
+                    ConnectifyTheme.BatteryFont,
+                    textRect,
+                    battColor,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+                if (_vm.IsCriticalBattery)
+                {
+                    float dotSz = 6f * scale;
+                    float dotX = textRect.Right - measuredPct.Width - dotSz - 4f * scale;
+                    float dotY = textRect.Top + (textRect.Height - dotSz) / 2f + 0.5f * scale;
+                    using (var dotBrush = new SolidBrush(ConnectifyTheme.Coral))
+                    {
+                        g.FillEllipse(dotBrush, dotX, dotY, dotSz, dotSz);
+                    }
+                    rightClusterLeft = Math.Min(rightClusterLeft, (int)Math.Floor(dotX) - ConnectifyTheme.Scale(6f, scale));
+                }
+                else
+                {
+                    rightClusterLeft = Math.Min(rightClusterLeft, battLeft - ConnectifyTheme.Scale(8f, scale));
+                }
+
+                // 42x5px borderless rounded battery bar
+                int barY = blockTop + ConnectifyTheme.Scale(19f, scale);
+                var trackRect = new RectangleF(battLeft, barY, barW, barH);
+                using (var trackPath = ConnectifyTheme.CreateRoundedRectPath(trackRect, barH / 2f))
+                using (var trackBrush = new SolidBrush(ConnectifyTheme.BatteryTrack))
+                {
+                    g.FillPath(trackBrush, trackPath);
+                }
+
+                int pct = Math.Max(0, Math.Min(100, _vm.BatteryPercent.Value));
+                float fillW = Math.Max(barH, (float)Math.Round(barW * pct / 100.0));
+                if (pct > 0)
+                {
+                    var fillRect = new RectangleF(battLeft, barY, Math.Min(barW, fillW), barH);
+                    using (var fillPath = ConnectifyTheme.CreateRoundedRectPath(fillRect, barH / 2f))
+                    using (var fillBrush = new SolidBrush(battColor))
+                    {
+                        g.FillPath(fillBrush, fillPath);
+                    }
+                }
+            }
+            else if (!isConnected && _isHovered && !isInFlight && !isError)
+            {
+                // Subtle hover "Connect" hint pill on disconnected cards
+                Size pillTextSz = TextRenderer.MeasureText(g, "Connect", ConnectifyTheme.CaptionFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                int pillW = pillTextSz.Width + ConnectifyTheme.Scale(14f, scale);
+                int pillH = ConnectifyTheme.Scale(22f, scale);
+                int pillX = ovRect.Left - pillW - ConnectifyTheme.Scale(6f, scale);
+                int pillY = (Height - pillH) / 2;
+                var pillRect = new RectangleF(pillX, pillY, pillW, pillH);
+
+                using (var pillPath = ConnectifyTheme.CreateRoundedRectPath(pillRect, pillH / 2f))
+                using (var pillBrush = new SolidBrush(Color.FromArgb(0x1E, 0x3A, 0x5F)))
+                {
+                    g.FillPath(pillBrush, pillPath);
+                }
+                ConnectifyTheme.DrawRoundedBorder(g, pillRect, pillH / 2f, ConnectifyTheme.CardConnectedBorder, 1f);
+                TextRenderer.DrawText(
+                    g,
+                    "Connect",
+                    ConnectifyTheme.CaptionFont,
+                    new Rectangle(pillX, pillY, pillW, pillH),
+                    ConnectifyTheme.TextPrimary,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+                rightClusterLeft = pillX - ConnectifyTheme.Scale(6f, scale);
+            }
+
+            // Middle text column: Line 1 (Name + optional AUTO badge), Line 2 (dot + subtitle)
+            int textLeft = (int)Math.Round(badgeRect.Right) + ConnectifyTheme.Scale(12f, scale);
+            int textAvailW = Math.Max(40, rightClusterLeft - textLeft);
+            int contentTop = (Height - ConnectifyTheme.Scale(40f, scale)) / 2;
+
+            // AUTO badge sizing
+            int autoBadgeW = 0;
+            int autoGap = 0;
+            if (_vm.IsAutoConnect && !isInFlight && !isError && textAvailW > ConnectifyTheme.Scale(110f, scale))
+            {
+                Size autoSz = TextRenderer.MeasureText(g, "AUTO", ConnectifyTheme.BadgeFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                autoBadgeW = autoSz.Width + ConnectifyTheme.Scale(10f, scale);
+                autoGap = ConnectifyTheme.Scale(6f, scale);
+            }
+
+            int maxNameW = Math.Max(30, textAvailW - autoBadgeW - autoGap);
+            Size nameMeasured = TextRenderer.MeasureText(g, _vm.Name, ConnectifyTheme.CardTitleFont, new Size(maxNameW, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            int drawnNameW = Math.Min(maxNameW, nameMeasured.Width + 2);
+
+            Color nameColor = isConnected || isInFlight || isError ? ConnectifyTheme.TextPrimary : ConnectifyTheme.TextSecondary;
+            var nameRect = new Rectangle(textLeft, contentTop, maxNameW, ConnectifyTheme.Scale(21f, scale));
+            TextRenderer.DrawText(
+                g,
+                _vm.Name,
+                ConnectifyTheme.CardTitleFont,
+                nameRect,
+                nameColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            if (autoBadgeW > 0)
+            {
+                int autoH = ConnectifyTheme.Scale(17f, scale);
+                int autoX = textLeft + drawnNameW + autoGap;
+                int autoY = nameRect.Top + (nameRect.Height - autoH) / 2;
+                var autoRect = new RectangleF(autoX, autoY, autoBadgeW, autoH);
+                using (var autoPath = ConnectifyTheme.CreateRoundedRectPath(autoRect, 4f * scale))
+                using (var autoBrush = new SolidBrush(ConnectifyTheme.AutoBg))
+                {
+                    g.FillPath(autoBrush, autoPath);
+                }
+                ConnectifyTheme.DrawRoundedBorder(g, autoRect, 4f * scale, Color.FromArgb(68, ConnectifyTheme.Primary), 1f);
+                TextRenderer.DrawText(
+                    g,
+                    "AUTO",
+                    ConnectifyTheme.BadgeFont,
+                    new Rectangle(autoX, autoY, autoBadgeW, autoH),
+                    ConnectifyTheme.AutoText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+
+            // Line 2: Status dot + subtitle
+            string subtitleText = _hasOverride ? _overrideText : _vm.TypeLabelText;
+            Color subtitleColor;
+            Color dotColor;
+
+            if (isError)
+            {
+                subtitleColor = _hasOverride ? _overrideColor : ConnectifyTheme.Coral;
+                dotColor = ConnectifyTheme.Coral;
+            }
+            else if (isInFlight)
+            {
+                subtitleColor = _hasOverride ? _overrideColor : ConnectifyTheme.Amber;
+                dotColor = ConnectifyTheme.Amber;
+            }
+            else if (isConnected)
+            {
+                subtitleColor = ConnectifyTheme.TextSecondary;
+                dotColor = ConnectifyTheme.Emerald;
+            }
+            else
+            {
+                subtitleColor = ConnectifyTheme.TextMuted;
+                dotColor = Color.Empty;
+            }
+
+            int subTop = contentTop + ConnectifyTheme.Scale(21f, scale);
+            int subH = ConnectifyTheme.Scale(18f, scale);
+            int subLeft = textLeft;
+
+            if (!dotColor.IsEmpty)
+            {
+                float dotSz = 6f * scale;
+                float dotY = subTop + (subH - dotSz) / 2f;
+                using (var dotBrush = new SolidBrush(dotColor))
+                {
+                    g.FillEllipse(dotBrush, subLeft, dotY, dotSz, dotSz);
+                }
+                subLeft += (int)Math.Ceiling(dotSz) + ConnectifyTheme.Scale(6f, scale);
+            }
+
+            var subRect = new Rectangle(subLeft, subTop, Math.Max(20, rightClusterLeft - subLeft), subH);
+            TextRenderer.DrawText(
+                g,
+                subtitleText,
+                ConnectifyTheme.CaptionFont,
+                subRect,
+                subtitleColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    /// <summary>
+    /// Factory for creating and updating Fluent Dark owner-drawn device cards.
     /// </summary>
     public static class DeviceCardFactory
     {
@@ -37,14 +550,9 @@ namespace bluetooth_turnon
             int y,
             int cardWidth,
             int cardHeight,
-            int batteryColX,
-            string assetsDir,
-            Font nameFont,
-            Font typeFont,
-            Font batteryFont,
-            Func<string, string, Image> iconLoader,
             Action<DeviceCardView> onCardClick,
-            Action<DeviceCardView, Point> onCardRightClick = null)
+            Action<DeviceCardView, Point> onCardRightClick = null,
+            Action<DeviceCardView, Point> onOverflowClick = null)
         {
             var view = new DeviceCardView
             {
@@ -56,162 +564,16 @@ namespace bluetooth_turnon
                 HasBattery = vm.IsConnected && !string.IsNullOrEmpty(vm.BatteryText)
             };
 
-            var card = new Panel
+            var card = new DeviceCardControl(view, vm)
             {
                 Tag = vm.Address,
-                BackColor = vm.BaseBgColor,
                 Location = new Point(0, y),
-                Size = new Size(cardWidth, cardHeight),
-                Anchor = AnchorStyles.Left | AnchorStyles.Top,
-                Cursor = Cursors.Hand
+                Size = new Size(cardWidth, cardHeight)
             };
-            SetDoubleBuffered(card);
+            card.CardClicked += onCardClick;
+            card.RightClicked += onCardRightClick;
+            card.OverflowClicked += onOverflowClick ?? onCardRightClick;
             view.Card = card;
-
-            var iconPanel = new Panel
-            {
-                BackColor = vm.BaseBgColor,
-                Location = new Point(14, 12),
-                Size = new Size(48, 48),
-                Cursor = Cursors.Hand
-            };
-            SetDoubleBuffered(iconPanel);
-            iconPanel.Paint += (s, pe) =>
-            {
-                pe.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                Color acc = view.AccentColor;
-                using (var fill = new SolidBrush(Color.FromArgb(28, acc)))
-                    pe.Graphics.FillEllipse(fill, 0, 0, 47, 47);
-                using (var border = new Pen(Color.FromArgb(90, acc), 1.5f))
-                    pe.Graphics.DrawEllipse(border, 1, 1, 45, 45);
-            };
-            view.IconPanel = iconPanel;
-
-            var iconBox = new PictureBox
-            {
-                BackColor = Color.Transparent,
-                SizeMode = PictureBoxSizeMode.Zoom,
-                Size = new Size(26, 26),
-                Location = new Point(11, 11),
-                Cursor = Cursors.Hand
-            };
-            Image iconImg = iconLoader(assetsDir, vm.DeviceIconFileName);
-            if (iconImg != null) iconBox.Image = iconImg;
-            iconPanel.Controls.Add(iconBox);
-            view.IconBox = iconBox;
-
-            var nameLabel = new Label
-            {
-                Text = vm.Name,
-                ForeColor = vm.NameColor,
-                Font = nameFont,
-                AutoSize = false,
-                AutoEllipsis = true,
-                TextAlign = ContentAlignment.BottomLeft,
-                BackColor = Color.Transparent,
-                Location = new Point(74, 10),
-                Size = new Size(Math.Max(40, batteryColX - 74 - 6), 26),
-                Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
-                Cursor = Cursors.Hand
-            };
-            view.NameLabel = nameLabel;
-
-            var typeLabel = new Label
-            {
-                Name = "typeLabel",
-                Text = vm.TypeLabelText,
-                ForeColor = vm.TypeLabelColor,
-                Font = typeFont,
-                AutoSize = false,
-                AutoEllipsis = true,
-                TextAlign = ContentAlignment.TopLeft,
-                BackColor = Color.Transparent,
-                Location = new Point(74, 38),
-                Size = new Size(GetTypeLabelWidth(cardWidth, batteryColX, vm.IsConnected && !string.IsNullOrEmpty(vm.BatteryText)), 20),
-                Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
-                Cursor = Cursors.Hand
-            };
-            view.TypeLabel = typeLabel;
-
-            var batteryBox = new PictureBox
-            {
-                BackColor = Color.Transparent,
-                SizeMode = PictureBoxSizeMode.Zoom,
-                Size = new Size(28, 28),
-                Location = new Point(batteryColX, (cardHeight - 28) / 2),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Cursor = Cursors.Hand
-            };
-            if (vm.IsConnected && vm.BatteryIconFileName != null)
-            {
-                Image battImg = iconLoader(assetsDir, vm.BatteryIconFileName);
-                if (battImg != null) batteryBox.Image = battImg;
-            }
-            view.BatteryBox = batteryBox;
-
-            var batteryLabel = new Label
-            {
-                Text = vm.IsConnected ? vm.BatteryText : "",
-                ForeColor = vm.BatteryColor,
-                Font = batteryFont,
-                AutoSize = false,
-                TextAlign = ContentAlignment.MiddleLeft,
-                BackColor = Color.Transparent,
-                Location = new Point(batteryColX + 32, (cardHeight - 20) / 2),
-                Size = new Size(44, 20),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Cursor = Cursors.Hand
-            };
-            view.BatteryLabel = batteryLabel;
-
-            EventHandler onEnter = (s, e) =>
-            {
-                if (card.IsDisposed || iconPanel.IsDisposed) return;
-                view.IsHovered = true;
-                card.BackColor = view.HoverBgColor;
-                iconPanel.BackColor = view.HoverBgColor;
-            };
-
-            EventHandler onLeave = (s, e) =>
-            {
-                if (card.IsDisposed || iconPanel.IsDisposed) return;
-                Point pt = card.PointToClient(Cursor.Position);
-                if (!card.ClientRectangle.Contains(pt))
-                {
-                    view.IsHovered = false;
-                    card.BackColor = view.BaseBgColor;
-                    iconPanel.BackColor = view.BaseBgColor;
-                }
-            };
-
-            EventHandler onClick = (s, e) =>
-            {
-                if (card.IsDisposed) return;
-                onCardClick?.Invoke(view);
-            };
-
-            MouseEventHandler onMouseUp = (s, e) =>
-            {
-                if (e.Button == MouseButtons.Right && !card.IsDisposed)
-                {
-                    onCardRightClick?.Invoke(view, Cursor.Position);
-                }
-            };
-
-            var controls = new Control[] { card, iconPanel, iconBox, nameLabel, typeLabel, batteryBox, batteryLabel };
-            foreach (var ctrl in controls)
-            {
-                ctrl.MouseEnter += onEnter;
-                ctrl.MouseLeave += onLeave;
-                ctrl.Click += onClick;
-                ctrl.MouseUp += onMouseUp;
-            }
-
-            card.Controls.Add(iconPanel);
-            card.Controls.Add(nameLabel);
-            card.Controls.Add(typeLabel);
-            card.Controls.Add(batteryBox);
-            card.Controls.Add(batteryLabel);
 
             return view;
         }
@@ -222,18 +584,8 @@ namespace bluetooth_turnon
             DeviceInfo boundDevice,
             int targetY,
             int cardWidth,
-            int cardHeight,
-            int batteryColX,
-            string assetsDir,
-            Func<string, string, Image> iconLoader)
+            int cardHeight)
         {
-            // Update background color based on hover state
-            Point cursorInCard = view.Card.PointToClient(Cursor.Position);
-            view.IsHovered = view.Card.ClientRectangle.Contains(cursorInCard);
-            Color currentBg = view.IsHovered ? vm.HoverBgColor : vm.BaseBgColor;
-
-            bool needIconRepaint = (view.AccentColor != vm.AccentColor || view.IconPanel.BackColor != currentBg);
-
             view.BoundDevice = boundDevice;
             view.BaseBgColor = vm.BaseBgColor;
             view.HoverBgColor = vm.HoverBgColor;
@@ -244,81 +596,26 @@ namespace bluetooth_turnon
             {
                 view.Card.Location = new Point(0, targetY);
             }
-            ResizeCardView(view, cardWidth, cardHeight, batteryColX);
-
-            if (view.Card.BackColor != currentBg) view.Card.BackColor = currentBg;
-            if (view.IconPanel.BackColor != currentBg) view.IconPanel.BackColor = currentBg;
-
-            // Name label
-            if (view.NameLabel.Text != vm.Name) view.NameLabel.Text = vm.Name;
-            if (view.NameLabel.ForeColor != vm.NameColor) view.NameLabel.ForeColor = vm.NameColor;
-
-            // Type & In-flight status
-            if (view.TypeLabel.Text != vm.TypeLabelText) view.TypeLabel.Text = vm.TypeLabelText;
-            if (view.TypeLabel.ForeColor != vm.TypeLabelColor) view.TypeLabel.ForeColor = vm.TypeLabelColor;
-            int expectedTypeWidth = GetTypeLabelWidth(cardWidth, batteryColX, view.HasBattery);
-            if (view.TypeLabel.Width != expectedTypeWidth) view.TypeLabel.Width = expectedTypeWidth;
-
-            // Battery
-            string expectedBatteryText = vm.IsConnected ? vm.BatteryText : "";
-            if (view.BatteryLabel.Text != expectedBatteryText) view.BatteryLabel.Text = expectedBatteryText;
-            if (view.BatteryLabel.ForeColor != vm.BatteryColor) view.BatteryLabel.ForeColor = vm.BatteryColor;
-
-            string batteryIcon = vm.BatteryIconFileName;
-            Image battImg = (vm.IsConnected && batteryIcon != null) ? iconLoader(assetsDir, batteryIcon) : null;
-            if (view.BatteryBox.Image != battImg) view.BatteryBox.Image = battImg;
-
-            // Icon
-            string iconFile = vm.DeviceIconFileName;
-            Image iconImg = iconLoader(assetsDir, iconFile);
-            if (view.IconBox.Image != iconImg) view.IconBox.Image = iconImg;
-
-            if (needIconRepaint)
-            {
-                view.IconPanel.Invalidate();
-            }
-        }
-
-        private static int GetTypeLabelWidth(int cardWidth, int batteryColX, bool hasVisibleBattery)
-        {
-            return hasVisibleBattery
-                ? Math.Max(40, batteryColX - 74 - 6)
-                : Math.Max(40, cardWidth - 74 - 12);
+            ResizeCardView(view, cardWidth, cardHeight);
+            view.CardControl?.UpdateModel(vm);
         }
 
         public static void ResizeCardView(
             DeviceCardView view,
             int cardWidth,
-            int cardHeight,
-            int batteryColX)
+            int cardHeight)
         {
             if (view == null || view.Card == null || view.Card.IsDisposed) return;
 
             if (view.Card.Width != cardWidth || view.Card.Height != cardHeight)
             {
                 view.Card.Size = new Size(cardWidth, cardHeight);
-                view.NameLabel.Width = Math.Max(40, batteryColX - 74 - 6);
-                view.BatteryBox.Location = new Point(batteryColX, (cardHeight - 28) / 2);
-                view.BatteryLabel.Location = new Point(batteryColX + 32, (cardHeight - 20) / 2);
-            }
-
-            int targetTypeWidth = GetTypeLabelWidth(cardWidth, batteryColX, view.HasBattery);
-            if (view.TypeLabel.Width != targetTypeWidth)
-            {
-                view.TypeLabel.Width = targetTypeWidth;
             }
         }
 
         public static void SetDoubleBuffered(Control c)
         {
-            if (c == null) return;
-            try
-            {
-                var prop = typeof(Control).GetProperty("DoubleBuffered",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                prop?.SetValue(c, true, null);
-            }
-            catch { }
+            ConnectifyTheme.SetDoubleBuffered(c);
         }
     }
 }

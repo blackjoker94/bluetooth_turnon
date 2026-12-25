@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using bluetooth_turnon.Services;
+using bluetooth_turnon.UI;
 using Microsoft.Win32;
 using Timer = System.Windows.Forms.Timer;
 
@@ -41,9 +42,9 @@ namespace bluetooth_turnon
 
         private readonly DevicePresenter _devicePresenter;
         private readonly Dictionary<ulong, DeviceCardView> _cardViews = new Dictionary<ulong, DeviceCardView>();
+        private readonly List<ulong> _orderedCardAddresses = new List<ulong>();
         private readonly Dictionary<ulong, CardFeedbackHold> _cardFeedbackHolds = new Dictionary<ulong, CardFeedbackHold>();
         private long _nextFeedbackHoldToken;
-        private Label _emptyLabel;
         private readonly System.Threading.CancellationTokenSource _cts = new System.Threading.CancellationTokenSource();
 
         private NotifyIcon _trayIcon;
@@ -55,8 +56,12 @@ namespace bluetooth_turnon
         private readonly UserPreferencesStore _preferences = new UserPreferencesStore();
         private readonly LowBatteryAlertPolicy _lowBatteryPolicy = new LowBatteryAlertPolicy();
         private IReadOnlyList<DeviceInfo> _lastDevicesSnapshot = Array.Empty<DeviceInfo>();
+        private Icon _customFormIcon;
         private Icon _dynamicTrayIcon;
+        private Icon _activeTrayIcon;
+        private Icon _disabledTrayIcon;
         private int? _lastTrayBadgeLevel;
+        private int _lastTrayIconMode = -1; // -1=unset, 0=disabled, 1=active, 2=badge
         private bool _hotkeyRegistered;
         private IntPtr _registeredHotkeyHwnd = IntPtr.Zero;
         private bool _powerEventsSubscribed;
@@ -71,6 +76,37 @@ namespace bluetooth_turnon
         private bool _isResetConfirmationOpen;
         private bool IsAppVisible => this.Visible && this.WindowState != FormWindowState.Minimized;
 
+        // ── Redesigned Fluent Dark UI shell controls (license-free GDI+) ──────
+        private bool _uiShellInitialized;
+        private float _uiScale = 1f;
+        private EdgePassthroughPanel _titleBar;
+        private FluentButton _btnSettings;
+        private FluentButton _btnMinimize;
+        private FluentButton _btnCloseTray;
+        private EdgePassthroughPanel _contentHost;
+        private EdgePassthroughPanel _dashboardView;
+        private Panel _heroCard;
+        private FluentButton _btnPairDevice;
+        private FluentButton _btnRefresh;
+        private Panel _sectionHeaderPanel;
+        private FluentSegmentedControl _filterSegment;
+        private bool _showActiveOnly;
+        private FluentScrollContainer _deviceScrollContainer;
+        private FluentEmptyStateCard _emptyStateCard;
+        private EdgePassthroughPanel _footerBar;
+        private SettingsPanel _settingsPanel;
+        private bool _isSettingsOpen;
+
+        private string _heroStatusText = "No Adapter";
+        private Color _heroStatusDotColor = ConnectifyTheme.TextSecondary;
+        private Color _heroStatusFgColor = ConnectifyTheme.TextSecondary;
+        private Color _heroStatusBgColor = ConnectifyTheme.StatusNeutralBg;
+        private Color _heroStatusBorderColor = ConnectifyTheme.BorderElevated;
+        private int _totalPairedCount;
+        private int _connectedCount;
+
+        private int S(float px) => ConnectifyTheme.Scale(px, _uiScale);
+
         private void SetUiState(AdapterUiState state)
         {
             _currentUiState = state;
@@ -79,27 +115,80 @@ namespace bluetooth_turnon
                 case AdapterUiState.Enabled:
                     labelStatus.Text = "Enabled";
                     labelStatus.ForeColor = Color.FromArgb(100, 180, 255);
+                    _heroStatusText = "Bluetooth Enabled";
+                    _heroStatusDotColor = ConnectifyTheme.Primary;
+                    _heroStatusFgColor = ConnectifyTheme.PrimaryText;
+                    _heroStatusBgColor = ConnectifyTheme.PrimaryTint;
+                    _heroStatusBorderColor = Color.FromArgb(70, ConnectifyTheme.Primary);
                     break;
                 case AdapterUiState.Disabled:
                     labelStatus.Text = "Disabled";
                     labelStatus.ForeColor = Color.FromArgb(200, 80, 80);
+                    _heroStatusText = "Bluetooth Disabled";
+                    _heroStatusDotColor = ConnectifyTheme.Coral;
+                    _heroStatusFgColor = ConnectifyTheme.Coral;
+                    _heroStatusBgColor = ConnectifyTheme.StatusRedBg;
+                    _heroStatusBorderColor = Color.FromArgb(77, ConnectifyTheme.Coral);
                     break;
                 case AdapterUiState.NoAdapter:
                     labelStatus.Text = "No Adapter";
                     labelStatus.ForeColor = Color.FromArgb(140, 140, 150);
+                    _heroStatusText = "No Adapter";
+                    _heroStatusDotColor = ConnectifyTheme.TextSecondary;
+                    _heroStatusFgColor = ConnectifyTheme.TextSecondary;
+                    _heroStatusBgColor = ConnectifyTheme.StatusNeutralBg;
+                    _heroStatusBorderColor = ConnectifyTheme.BorderElevated;
                     break;
                 case AdapterUiState.TurningOn:
                     labelStatus.Text = "Turning On...";
                     labelStatus.ForeColor = Color.FromArgb(255, 200, 100);
+                    _heroStatusText = "Turning On...";
+                    _heroStatusDotColor = ConnectifyTheme.Amber;
+                    _heroStatusFgColor = ConnectifyTheme.Amber;
+                    _heroStatusBgColor = ConnectifyTheme.StatusAmberBg;
+                    _heroStatusBorderColor = Color.FromArgb(90, ConnectifyTheme.Amber);
                     break;
                 case AdapterUiState.TurningOff:
                     labelStatus.Text = "Turning Off...";
                     labelStatus.ForeColor = Color.FromArgb(255, 200, 100);
+                    _heroStatusText = "Turning Off...";
+                    _heroStatusDotColor = ConnectifyTheme.Amber;
+                    _heroStatusFgColor = ConnectifyTheme.Amber;
+                    _heroStatusBgColor = ConnectifyTheme.StatusAmberBg;
+                    _heroStatusBorderColor = Color.FromArgb(90, ConnectifyTheme.Amber);
                     break;
                 case AdapterUiState.Reconnecting:
                     labelStatus.Text = "Reconnecting...";
                     labelStatus.ForeColor = Color.FromArgb(255, 200, 100);
+                    _heroStatusText = "Reconnecting...";
+                    _heroStatusDotColor = ConnectifyTheme.Amber;
+                    _heroStatusFgColor = ConnectifyTheme.Amber;
+                    _heroStatusBgColor = ConnectifyTheme.StatusAmberBg;
+                    _heroStatusBorderColor = Color.FromArgb(90, ConnectifyTheme.Amber);
                     break;
+            }
+
+            if (_uiShellInitialized)
+            {
+                if (_btnPairDevice != null && !_btnPairDevice.IsDisposed)
+                {
+                    _btnPairDevice.Enabled = (state != AdapterUiState.NoAdapter);
+                }
+                if (_btnRefresh != null && !_btnRefresh.IsDisposed)
+                {
+                    _btnRefresh.Enabled = (state == AdapterUiState.Enabled);
+                }
+                _titleBar?.Invalidate();
+                _heroCard?.Invalidate();
+                _sectionHeaderPanel?.Invalidate();
+                if (_isSettingsOpen && _settingsPanel != null && !_settingsPanel.IsDisposed)
+                {
+                    SyncSettingsPanel();
+                }
+                if (_emptyStateCard != null && !_emptyStateCard.IsDisposed && _emptyStateCard.Visible)
+                {
+                    ConfigureEmptyStateForCurrentUiState(_totalPairedCount);
+                }
             }
         }
 
@@ -308,7 +397,10 @@ namespace bluetooth_turnon
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                BluetoothManager.Log($"SetStartup({enable}) exception: {ex.Message}");
+            }
         }
 
         public bool IsStartupEnabled()
@@ -363,9 +455,20 @@ namespace bluetooth_turnon
         private static readonly Font CardBatteryFont = new Font("Segoe UI", 8F, FontStyle.Bold);
         private static readonly Font TrayBoldFont    = new Font("Segoe UI", 9F, FontStyle.Bold);
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x00020000; // WS_MINIMIZEBOX so taskbar click minimizes/restores borderless form
+                return cp;
+            }
+        }
+
         public main()
         {
             InitializeComponent();
+            InitializeRedesignedUi();
             _syncContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
             _bluetoothManager = new BluetoothManager();
             _devicePresenter = new DevicePresenter(_bluetoothManager);
@@ -380,10 +483,691 @@ namespace bluetooth_turnon
             };
         }
 
+        private void InitializeRedesignedUi()
+        {
+            _uiScale = ConnectifyTheme.GetScaleFactor(this);
+
+            // Load new multi-resolution app icon (with embedded EXE icon fallback)
+            try
+            {
+                string icoPath = Path.Combine(Application.StartupPath, "assets", "logo_v5.ico");
+                if (System.IO.File.Exists(icoPath))
+                {
+                    _customFormIcon = new Icon(icoPath, 32, 32);
+                    this.Icon = _customFormIcon;
+                }
+                else
+                {
+                    _customFormIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                    if (_customFormIcon != null)
+                    {
+                        this.Icon = _customFormIcon;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                _activeTrayIcon = TrayIconRenderer.CreateActiveLogoIcon();
+                _disabledTrayIcon = TrayIconRenderer.CreateDisabledLogoIcon();
+            }
+            catch { }
+
+            // Configure borderless dark window shell (keeps Form1.Designer.cs untouched)
+            this.SuspendLayout();
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.FormBorderStyle = FormBorderStyle.None;
+            this.BackColor = ConnectifyTheme.WindowBg;
+            this.ForeColor = ConnectifyTheme.TextPrimary;
+            this.KeyPreview = true;
+            this.Padding = new Padding(1);
+            this.DoubleBuffered = true;
+
+            // Hide legacy designer layout containers (kept alive for Designer/licensing safety)
+            panelHeader.Visible = false;
+            panelDivider.Visible = false;
+            labelDevicesHeader.Visible = false;
+            panelDeviceList.Visible = false;
+            labelFooter.Visible = false;
+
+            // 1. Custom 36px seamless dark Title Bar
+            _titleBar = new EdgePassthroughPanel
+            {
+                BackColor = ConnectifyTheme.WindowBg
+            };
+            ConnectifyTheme.SetDoubleBuffered(_titleBar);
+            _titleBar.Paint += TitleBar_Paint;
+            _titleBar.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left && IsHandleCreated)
+                {
+                    ShellNativeMethods.ReleaseCapture();
+                    ShellNativeMethods.SendMessage(Handle, ShellNativeMethods.WM_NCLBUTTONDOWN, (IntPtr)ShellNativeMethods.HTCAPTION, IntPtr.Zero);
+                }
+            };
+
+            _btnSettings = new FluentButton
+            {
+                Icon = UiGlyph.SettingsGear,
+                IconSize = 16f,
+                CornerRadius = 6f,
+                Variant = FluentButtonVariant.TitleBarIcon
+            };
+            _btnSettings.Click += (s, e) => ToggleSettingsView(!_isSettingsOpen);
+
+            _btnMinimize = new FluentButton
+            {
+                Icon = UiGlyph.Minimize,
+                IconSize = 15f,
+                CornerRadius = 6f,
+                Variant = FluentButtonVariant.TitleBarIcon
+            };
+            _btnMinimize.Click += (s, e) => this.WindowState = FormWindowState.Minimized;
+
+            _btnCloseTray = new FluentButton
+            {
+                Icon = UiGlyph.Close,
+                IconSize = 14.5f,
+                CornerRadius = 6f,
+                Variant = FluentButtonVariant.TitleBarClose
+            };
+            _btnCloseTray.Click += (s, e) => this.Hide();
+
+            _titleBar.Controls.AddRange(new Control[] { _btnSettings, _btnMinimize, _btnCloseTray });
+
+            // 2. Content Host (swaps between Dashboard and Settings)
+            _contentHost = new EdgePassthroughPanel
+            {
+                BackColor = ConnectifyTheme.WindowBg
+            };
+            ConnectifyTheme.SetDoubleBuffered(_contentHost);
+
+            _dashboardView = new EdgePassthroughPanel
+            {
+                BackColor = ConnectifyTheme.WindowBg
+            };
+            ConnectifyTheme.SetDoubleBuffered(_dashboardView);
+
+            // Hero Adapter Card
+            _heroCard = new Panel
+            {
+                BackColor = ConnectifyTheme.WindowBg
+            };
+            ConnectifyTheme.SetDoubleBuffered(_heroCard);
+            _heroCard.Paint += HeroCard_Paint;
+
+            // Reparent & restyle existing license-safe BunifuToggleSwitch (on_off)
+            RestyleMasterToggleSwitch();
+            _heroCard.Controls.Add(on_off);
+
+            _btnPairDevice = new FluentButton
+            {
+                Text = "Pair New Device",
+                Icon = UiGlyph.Plus,
+                IconSize = 13f,
+                IconGap = 5f,
+                CornerRadius = 8f,
+                Variant = FluentButtonVariant.Secondary,
+                Font = ConnectifyTheme.LabelMediumFont
+            };
+            _btnPairDevice.Click += (s, e) => OpenWindowsBluetoothSettings();
+
+            _btnRefresh = new FluentButton
+            {
+                Text = "Refresh",
+                Icon = UiGlyph.Refresh,
+                IconSize = 13f,
+                IconGap = 5f,
+                CornerRadius = 8f,
+                Variant = FluentButtonVariant.Subtle,
+                Font = ConnectifyTheme.LabelMediumFont
+            };
+            _btnRefresh.Click += async (s, e) =>
+            {
+                if (_currentUiState == AdapterUiState.Enabled && !_isTogglingAdapter)
+                {
+                    _bluetoothManager.InvalidateDeviceSnapshotCache();
+                    await RefreshDevicesIfIdleAsync(force: true);
+                }
+            };
+
+            _heroCard.Controls.Add(_btnPairDevice);
+            _heroCard.Controls.Add(_btnRefresh);
+
+            // Section Header Row (PAIRED DEVICES + count pill + All | Active filter)
+            _sectionHeaderPanel = new Panel
+            {
+                BackColor = ConnectifyTheme.WindowBg
+            };
+            ConnectifyTheme.SetDoubleBuffered(_sectionHeaderPanel);
+            _sectionHeaderPanel.Paint += SectionHeaderPanel_Paint;
+
+            _filterSegment = new FluentSegmentedControl
+            {
+                Items = new[] { "All", "Active" },
+                PillStyle = true,
+                ActiveFillColor = ConnectifyTheme.CardHoverBottom,
+                Font = ConnectifyTheme.CaptionFont
+            };
+            _filterSegment.SelectedIndexChanged += (s, e) =>
+            {
+                _showActiveOnly = (_filterSegment.SelectedIndex == 1);
+                BuildDeviceCards(_lastDevicesSnapshot, force: true);
+            };
+            _sectionHeaderPanel.Controls.Add(_filterSegment);
+
+            // Device list slim-scrollbar container + dashed empty-state card
+            _deviceScrollContainer = new FluentScrollContainer();
+            _deviceScrollContainer.EmptyAreaRightClick += (s, e) => ShowEmptyAreaContextMenu(Cursor.Position);
+
+            _emptyStateCard = new FluentEmptyStateCard
+            {
+                Visible = false
+            };
+            _emptyStateCard.MouseUp += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right && _emptyStateCard.ClientRectangle.Contains(e.Location))
+                {
+                    ShowEmptyAreaContextMenu(Cursor.Position);
+                }
+            };
+
+            _dashboardView.Controls.Add(_heroCard);
+            _dashboardView.Controls.Add(_sectionHeaderPanel);
+            _dashboardView.Controls.Add(_deviceScrollContainer);
+            _dashboardView.Controls.Add(_emptyStateCard);
+
+            // Settings Panel (initially hidden)
+            _settingsPanel = new SettingsPanel
+            {
+                Visible = false
+            };
+            _settingsPanel.BackRequested += (s, e) => ToggleSettingsView(false);
+            _settingsPanel.StartWithWindowsChanged += (s, enabled) =>
+            {
+                SetStartup(enabled);
+                SyncSettingsPanel();
+            };
+            _settingsPanel.GlobalHotkeyChanged += (s, enabled) =>
+            {
+                _preferences.GlobalHotkeyEnabled = enabled;
+                if (enabled) RegisterGlobalHotkey();
+                else UnregisterGlobalHotkey();
+                _footerBar?.Invalidate();
+            };
+            _settingsPanel.TrayBatteryBadgeChanged += (s, enabled) =>
+            {
+                _preferences.TrayBatteryBadgeEnabled = enabled;
+                UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+            };
+            _settingsPanel.LowBatteryAlertsChanged += (s, enabled) =>
+            {
+                _preferences.LowBatteryAlertsEnabled = enabled;
+                if (enabled) UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+            };
+            _settingsPanel.LowBatteryThresholdChanged += (s, threshold) =>
+            {
+                _preferences.LowBatteryThreshold = threshold;
+                UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+            };
+            _settingsPanel.AutoRadioBounceChanged += (s, enabled) =>
+            {
+                if (_devicePresenter != null) _devicePresenter.AllowAutomaticRadioBounce = enabled;
+                else BluetoothManager.AllowAutomaticRadioBounce = enabled;
+            };
+            _settingsPanel.ResetBluetoothRequested += async (s, e) =>
+            {
+                await ResetBluetoothWithConfirmationAsync();
+            };
+
+            _contentHost.Controls.Add(_dashboardView);
+            _contentHost.Controls.Add(_settingsPanel);
+
+            // 3. Compact 34px Footer Bar
+            _footerBar = new EdgePassthroughPanel
+            {
+                BackColor = ConnectifyTheme.FooterBg
+            };
+            ConnectifyTheme.SetDoubleBuffered(_footerBar);
+            _footerBar.Paint += FooterBar_Paint;
+
+            this.Controls.Add(_contentHost);
+            this.Controls.Add(_titleBar);
+            this.Controls.Add(_footerBar);
+
+            this.SizeChanged += (s, e) =>
+            {
+                if (!_resourcesDisposed && this.WindowState != FormWindowState.Minimized)
+                {
+                    LayoutMainShell();
+                }
+            };
+
+            this.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Escape && _isSettingsOpen)
+                {
+                    ToggleSettingsView(false);
+                    e.Handled = true;
+                }
+            };
+
+            this.MinimumSize = new Size(S(380f), S(520f));
+            this.ClientSize = new Size(S(420f), S(660f));
+            this.ResumeLayout(true);
+
+            _uiShellInitialized = true;
+            LayoutMainShell();
+        }
+
+        private void ApplyDpiScaleIfChanged()
+        {
+            if (!_uiShellInitialized || IsDisposed || Disposing) return;
+            float nextScale = ConnectifyTheme.GetScaleFactor(this);
+            if (Math.Abs(nextScale - _uiScale) < 0.01f) return;
+
+            _uiScale = nextScale;
+            this.MinimumSize = new Size(S(380f), S(520f));
+            this.ClientSize = new Size(S(420f), S(660f));
+            RestyleMasterToggleSwitch();
+            LayoutMainShell();
+            if (_isSettingsOpen && _settingsPanel != null && !_settingsPanel.IsDisposed)
+            {
+                _settingsPanel.PerformCustomLayout();
+            }
+        }
+
+        private void RestyleMasterToggleSwitch()
+        {
+            if (on_off == null || on_off.IsDisposed) return;
+
+            int sw = S(60f);
+            int sh = S(30f);
+            int radOuter = Math.Max(10, sh / 2);
+            int radInner = Math.Max(6, (sh - S(8f)) / 2);
+
+            on_off.BackgroundImage = null;
+            on_off.BackColor = ConnectifyTheme.SurfaceElevated;
+            on_off.Margin = new Padding(0);
+            on_off.Size = new Size(sw, sh);
+            on_off.ThumbMargin = S(4f);
+            on_off.InnerCirclePadding = S(4f);
+            on_off.Cursor = Cursors.Hand;
+
+            on_off.ToggleStateOn.BackColor = ConnectifyTheme.PrimaryAction;
+            on_off.ToggleStateOn.BorderColor = ConnectifyTheme.PrimaryAction;
+            on_off.ToggleStateOn.BackColorInner = ConnectifyTheme.TextPrimary;
+            on_off.ToggleStateOn.BorderColorInner = ConnectifyTheme.TextPrimary;
+            on_off.ToggleStateOn.BorderRadius = radOuter;
+            on_off.ToggleStateOn.BorderRadiusInner = radInner;
+            on_off.ToggleStateOn.BorderThickness = 1;
+            on_off.ToggleStateOn.BorderThicknessInner = 1;
+
+            on_off.ToggleStateOff.BackColor = ConnectifyTheme.ToggleRedTrack;
+            on_off.ToggleStateOff.BorderColor = Color.FromArgb(80, ConnectifyTheme.Coral);
+            on_off.ToggleStateOff.BackColorInner = ConnectifyTheme.Coral;
+            on_off.ToggleStateOff.BorderColorInner = ConnectifyTheme.Coral;
+            on_off.ToggleStateOff.BorderRadius = radOuter;
+            on_off.ToggleStateOff.BorderRadiusInner = radInner;
+            on_off.ToggleStateOff.BorderThickness = 1;
+            on_off.ToggleStateOff.BorderThicknessInner = 1;
+
+            on_off.ToggleStateDisabled.BackColor = ConnectifyTheme.ToggleDisabledTrack;
+            on_off.ToggleStateDisabled.BorderColor = ConnectifyTheme.BorderElevated;
+            on_off.ToggleStateDisabled.BackColorInner = ConnectifyTheme.ToggleDisabledThumb;
+            on_off.ToggleStateDisabled.BorderColorInner = ConnectifyTheme.ToggleDisabledThumb;
+            on_off.ToggleStateDisabled.BorderRadius = radOuter;
+            on_off.ToggleStateDisabled.BorderRadiusInner = radInner;
+            on_off.ToggleStateDisabled.BorderThickness = 1;
+            on_off.ToggleStateDisabled.BorderThicknessInner = 1;
+        }
+
+        private void ToggleSettingsView(bool openSettings)
+        {
+            if (!_uiShellInitialized || IsDisposed || Disposing) return;
+            _isSettingsOpen = openSettings;
+
+            if (openSettings)
+            {
+                SyncSettingsPanel();
+                _dashboardView.Visible = false;
+                _settingsPanel.Visible = true;
+                _btnSettings.Visible = false;
+                _settingsPanel.PerformCustomLayout();
+            }
+            else
+            {
+                _settingsPanel.Visible = false;
+                _dashboardView.Visible = true;
+                _btnSettings.Visible = true;
+                LayoutMainShell();
+            }
+            _titleBar?.Invalidate();
+            _footerBar?.Invalidate();
+        }
+
+        private void SyncSettingsPanel()
+        {
+            if (_settingsPanel == null || _settingsPanel.IsDisposed) return;
+            bool autoBounce = _devicePresenter != null ? _devicePresenter.AllowAutomaticRadioBounce : BluetoothManager.AllowAutomaticRadioBounce;
+            bool canReset = _currentUiState == AdapterUiState.Enabled && !_isTogglingAdapter &&
+                            !(_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress);
+            _settingsPanel.SyncState(
+                IsStartupEnabled(),
+                _preferences.GlobalHotkeyEnabled,
+                _preferences.TrayBatteryBadgeEnabled,
+                _preferences.LowBatteryAlertsEnabled,
+                _preferences.LowBatteryThreshold,
+                autoBounce,
+                canReset);
+        }
+
+        private void LayoutMainShell()
+        {
+            if (!_uiShellInitialized || IsDisposed || Disposing || ClientSize.Width <= 0 || ClientSize.Height <= 0)
+                return;
+
+            int innerL = 1;
+            int innerT = 1;
+            int innerW = Math.Max(100, ClientSize.Width - 2);
+            int innerH = Math.Max(100, ClientSize.Height - 2);
+
+            int titleH = S(36f);
+            int footerH = S(34f);
+            int contentH = Math.Max(40, innerH - titleH - footerH);
+
+            _titleBar.SetBounds(innerL, innerT, innerW, titleH);
+            int tbBtnW = S(32f);
+            int tbBtnH = S(28f);
+            int tbPadR = S(6f);
+            int tbGap = S(2f);
+            int tbY = (titleH - tbBtnH) / 2;
+            _btnCloseTray.SetBounds(innerW - tbPadR - tbBtnW, tbY, tbBtnW, tbBtnH);
+            _btnMinimize.SetBounds(_btnCloseTray.Left - tbGap - tbBtnW, tbY, tbBtnW, tbBtnH);
+            _btnSettings.SetBounds(_btnMinimize.Left - tbGap - tbBtnW, tbY, tbBtnW, tbBtnH);
+
+            _footerBar.SetBounds(innerL, innerT + titleH + contentH, innerW, footerH);
+            _contentHost.SetBounds(innerL, innerT + titleH, innerW, contentH);
+            _dashboardView.SetBounds(0, 0, innerW, contentH);
+            _settingsPanel.SetBounds(0, 0, innerW, contentH);
+
+            // Dashboard vertical layout
+            int padX = S(16f);
+            int heroTop = S(6f);
+            int heroW = Math.Max(160, innerW - padX * 2);
+            int heroH = S(128f);
+            _heroCard.SetBounds(padX, heroTop, heroW, heroH);
+
+            int heroPad = S(16f);
+            int topRowCenterY = S(40f);
+            if (on_off != null && !on_off.IsDisposed)
+            {
+                on_off.Location = new Point(heroW - heroPad - on_off.Width, topRowCenterY - on_off.Height / 2);
+            }
+
+            int btnY = heroH - heroPad - S(32f);
+            int btnH = S(32f);
+            int btnGap = S(8f);
+            int refreshW = S(92f);
+            int pairW = Math.Max(100, heroW - heroPad * 2 - refreshW - btnGap);
+            _btnPairDevice.SetBounds(heroPad, btnY, pairW, btnH);
+            _btnRefresh.SetBounds(_btnPairDevice.Right + btnGap, btnY, refreshW, btnH);
+
+            int secTop = _heroCard.Bottom + S(12f);
+            int secH = S(28f);
+            _sectionHeaderPanel.SetBounds(padX, secTop, heroW, secH);
+
+            int segW = S(98f);
+            int segH = S(24f);
+            _filterSegment.SetBounds(heroW - segW, (secH - segH) / 2, segW, segH);
+
+            int listTop = _sectionHeaderPanel.Bottom + S(8f);
+            int listH = Math.Max(40, contentH - listTop - S(8f));
+            _deviceScrollContainer.SetBounds(padX, listTop, innerW - padX, listH);
+            _emptyStateCard.SetBounds(padX, listTop + S(4f), heroW, Math.Max(S(180f), Math.Min(listH - S(8f), S(320f))));
+
+            LayoutDeviceCardsForCurrentSize();
+            _titleBar.Invalidate();
+            _heroCard.Invalidate();
+            _sectionHeaderPanel.Invalidate();
+            _footerBar.Invalidate();
+        }
+
+        private void TitleBar_Paint(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            bool muted = (_currentUiState == AdapterUiState.Disabled || _currentUiState == AdapterUiState.NoAdapter);
+            float logoSz = S(18f);
+            float logoX = S(14f);
+            float logoY = (_titleBar.Height - logoSz) / 2f;
+            VectorIconRenderer.DrawBrandLogoMark(g, new RectangleF(logoX, logoY, logoSz, logoSz), mutedDisabled: muted);
+
+            int textX = (int)Math.Round(logoX + logoSz + S(8f));
+            TextRenderer.DrawText(
+                g,
+                "Connectify",
+                ConnectifyTheme.TitleBarFont,
+                new Rectangle(textX, 0, S(140f), _titleBar.Height),
+                ConnectifyTheme.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        private void HeroCard_Paint(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            var cardRect = new RectangleF(0.5f, 0.5f, Math.Max(4f, _heroCard.Width - 1f), Math.Max(4f, _heroCard.Height - 1f));
+            float radius = 14f * _uiScale;
+
+            using (var path = ConnectifyTheme.CreateRoundedRectPath(cardRect, radius))
+            using (var brush = new SolidBrush(ConnectifyTheme.SurfaceElevated))
+            {
+                g.FillPath(brush, path);
+            }
+            ConnectifyTheme.DrawRoundedBorder(g, cardRect, radius, ConnectifyTheme.BorderElevated, 1f);
+
+            // Logo squircle badge (48x48)
+            int pad = S(16f);
+            int badgeSz = S(48f);
+            var badgeRect = new RectangleF(pad, S(16f), badgeSz, badgeSz);
+            using (var badgePath = ConnectifyTheme.CreateRoundedRectPath(badgeRect, 12f * _uiScale))
+            using (var badgeBrush = new SolidBrush(ConnectifyTheme.HeroLogoBg))
+            {
+                g.FillPath(badgeBrush, badgePath);
+            }
+            ConnectifyTheme.DrawRoundedBorder(g, badgeRect, 12f * _uiScale, ConnectifyTheme.HeroLogoBorder, 1f);
+
+            bool muted = (_currentUiState == AdapterUiState.Disabled || _currentUiState == AdapterUiState.NoAdapter);
+            float markSz = S(28f);
+            VectorIconRenderer.DrawBrandLogoMark(
+                g,
+                new RectangleF(badgeRect.X + (badgeSz - markSz) / 2f, badgeRect.Y + (badgeSz - markSz) / 2f, markSz, markSz),
+                mutedDisabled: muted);
+
+            // Title & live status pill
+            int textX = (int)Math.Round(badgeRect.Right) + S(12f);
+            int maxTextW = Math.Max(60, (on_off != null ? on_off.Left : _heroCard.Width) - textX - S(10f));
+            TextRenderer.DrawText(
+                g,
+                "Connectify",
+                ConnectifyTheme.HeadlineFont,
+                new Rectangle(textX, S(15f), maxTextW, S(25f)),
+                ConnectifyTheme.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            // Live status pill
+            Size pillTextSz = TextRenderer.MeasureText(g, _heroStatusText, ConnectifyTheme.CaptionFont, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            int dotSz = S(7f);
+            int pillPadX = S(9f);
+            int pillGap = S(6f);
+            int pillH = S(22f);
+            int pillW = Math.Min(maxTextW, pillPadX * 2 + dotSz + pillGap + pillTextSz.Width + 2);
+            var pillRect = new RectangleF(textX, S(43f), pillW, pillH);
+
+            using (var pillPath = ConnectifyTheme.CreateRoundedRectPath(pillRect, pillH / 2f))
+            using (var pillBg = new SolidBrush(_heroStatusBgColor))
+            {
+                g.FillPath(pillBg, pillPath);
+            }
+            ConnectifyTheme.DrawRoundedBorder(g, pillRect, pillH / 2f, _heroStatusBorderColor, 1f);
+
+            using (var dotBrush = new SolidBrush(_heroStatusDotColor))
+            {
+                g.FillEllipse(dotBrush, pillRect.X + pillPadX, pillRect.Y + (pillH - dotSz) / 2f, dotSz, dotSz);
+            }
+            TextRenderer.DrawText(
+                g,
+                _heroStatusText,
+                ConnectifyTheme.CaptionFont,
+                new Rectangle((int)Math.Round(pillRect.X + pillPadX + dotSz + pillGap), (int)Math.Round(pillRect.Y), Math.Max(10, pillW - pillPadX * 2 - dotSz - pillGap), pillH),
+                _heroStatusFgColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            // Subtle internal divider
+            int divY = _heroCard.Height - S(60f);
+            using (var divPen = new Pen(ConnectifyTheme.Divider, 1f))
+            {
+                g.DrawLine(divPen, pad, divY, _heroCard.Width - pad, divY);
+            }
+        }
+
+        private void SectionHeaderPanel_Paint(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            string heading = "PAIRED DEVICES";
+            Size hSz = TextRenderer.MeasureText(g, heading, ConnectifyTheme.SectionHeaderFont, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            TextRenderer.DrawText(
+                g,
+                heading,
+                ConnectifyTheme.SectionHeaderFont,
+                new Rectangle(0, 0, hSz.Width + 4, _sectionHeaderPanel.Height),
+                ConnectifyTheme.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            if (_currentUiState == AdapterUiState.Enabled && _totalPairedCount > 0)
+            {
+                string countText = $"{_connectedCount} / {_totalPairedCount}";
+                Size cSz = TextRenderer.MeasureText(g, countText, ConnectifyTheme.BadgeFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                int pillW = cSz.Width + S(14f);
+                int pillH = S(19f);
+                int pillX = hSz.Width + S(10f);
+                int pillY = (_sectionHeaderPanel.Height - pillH) / 2;
+                var pillRect = new RectangleF(pillX, pillY, pillW, pillH);
+
+                using (var pillPath = ConnectifyTheme.CreateRoundedRectPath(pillRect, pillH / 2f))
+                using (var pillBg = new SolidBrush(ConnectifyTheme.SurfaceElevated))
+                {
+                    g.FillPath(pillBg, pillPath);
+                }
+                ConnectifyTheme.DrawRoundedBorder(g, pillRect, pillH / 2f, ConnectifyTheme.BorderElevated, 1f);
+                TextRenderer.DrawText(
+                    g,
+                    countText,
+                    ConnectifyTheme.BadgeFont,
+                    new Rectangle(pillX, pillY, pillW, pillH),
+                    ConnectifyTheme.PrimaryText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+            else if (_currentUiState == AdapterUiState.Disabled)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    "Adapter off",
+                    ConnectifyTheme.CaptionFont,
+                    new Rectangle(hSz.Width + S(10f), 0, S(100f), _sectionHeaderPanel.Height),
+                    ConnectifyTheme.TextMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+            else if (_currentUiState == AdapterUiState.NoAdapter)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    "Unavailable",
+                    ConnectifyTheme.CaptionFont,
+                    new Rectangle(hSz.Width + S(10f), 0, S(100f), _sectionHeaderPanel.Height),
+                    ConnectifyTheme.TextMuted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        private void FooterBar_Paint(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            using (var pen = new Pen(ConnectifyTheme.FooterBorder, 1f))
+            {
+                g.DrawLine(pen, 0, 0, _footerBar.Width, 0);
+            }
+
+            int padX = S(16f);
+            TextRenderer.DrawText(
+                g,
+                "Connectify v2.1.0",
+                ConnectifyTheme.CaptionFont,
+                new Rectangle(padX, 0, S(160f), _footerBar.Height),
+                ConnectifyTheme.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            if (!_preferences.GlobalHotkeyEnabled)
+            {
+                return;
+            }
+
+            string hotkeyText = "Ctrl+Alt+B";
+            Size kSz = TextRenderer.MeasureText(g, hotkeyText, ConnectifyTheme.MonoKeycapFont, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            int capW = kSz.Width + S(12f);
+            int capH = S(20f);
+            int capX = _footerBar.Width - padX - capW;
+            int capY = (_footerBar.Height - capH) / 2;
+            var capRect = new RectangleF(capX, capY, capW, capH);
+
+            using (var capPath = ConnectifyTheme.CreateRoundedRectPath(capRect, 4f * _uiScale))
+            using (var capBg = new SolidBrush(ConnectifyTheme.SurfaceElevated))
+            {
+                g.FillPath(capBg, capPath);
+            }
+            ConnectifyTheme.DrawRoundedBorder(g, capRect, 4f * _uiScale, ConnectifyTheme.BorderElevated, 1f);
+            TextRenderer.DrawText(
+                g,
+                hotkeyText,
+                ConnectifyTheme.MonoKeycapFont,
+                new Rectangle(capX, capY, capW, capH),
+                ConnectifyTheme.TextSecondary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (var borderPen = new Pen(ConnectifyTheme.WindowBorder, 1f))
+            {
+                e.Graphics.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             BluetoothManager.Log($"[Form Handle] OnHandleCreated: Handle=0x{this.Handle.ToInt64():X}");
+            ShellNativeMethods.TryApplyDarkRoundedFrame(this.Handle, ConnectifyTheme.WindowBorder);
+            ApplyDpiScaleIfChanged();
 
             if (_isLoaded && _preferences.GlobalHotkeyEnabled && !_cts.IsCancellationRequested && !IsDisposed)
             {
@@ -539,12 +1323,51 @@ namespace bluetooth_turnon
         /// </summary>
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == ShellNativeMethods.WM_NCHITTEST && this.WindowState == FormWindowState.Normal && !IsDisposed)
+            {
+                base.WndProc(ref m);
+                if (m.Result.ToInt64() == ShellNativeMethods.HTCLIENT)
+                {
+                    long lParam = m.LParam.ToInt64();
+                    int screenX = unchecked((short)(lParam & 0xFFFF));
+                    int screenY = unchecked((short)((lParam >> 16) & 0xFFFF));
+                    Point pt = PointToClient(new Point(screenX, screenY));
+                    int grip = S(6f);
+
+                    bool left = pt.X <= grip;
+                    bool right = pt.X >= ClientSize.Width - grip;
+                    bool top = pt.Y <= grip;
+                    bool bottom = pt.Y >= ClientSize.Height - grip;
+
+                    if (top && left) m.Result = (IntPtr)ShellNativeMethods.HTTOPLEFT;
+                    else if (top && right) m.Result = (IntPtr)ShellNativeMethods.HTTOPRIGHT;
+                    else if (bottom && left) m.Result = (IntPtr)ShellNativeMethods.HTBOTTOMLEFT;
+                    else if (bottom && right) m.Result = (IntPtr)ShellNativeMethods.HTBOTTOMRIGHT;
+                    else if (left) m.Result = (IntPtr)ShellNativeMethods.HTLEFT;
+                    else if (right) m.Result = (IntPtr)ShellNativeMethods.HTRIGHT;
+                    else if (top) m.Result = (IntPtr)ShellNativeMethods.HTTOP;
+                    else if (bottom) m.Result = (IntPtr)ShellNativeMethods.HTBOTTOM;
+                }
+                return;
+            }
+
             base.WndProc(ref m);
             if (m.Msg == ShellNativeMethods.WM_HOTKEY &&
                 m.WParam.ToInt64() == ShellNativeMethods.HOTKEY_ID_TOGGLE_WINDOW &&
                 !_cts.IsCancellationRequested &&
                 !IsDisposed)
             {
+                if (DarkConfirmDialog.IsModalOpen)
+                {
+                    ShowAndActivate();
+                    if (OwnedForms != null && OwnedForms.Length > 0)
+                    {
+                        var topOwned = OwnedForms[OwnedForms.Length - 1];
+                        if (topOwned != null && !topOwned.IsDisposed) topOwned.Activate();
+                    }
+                    return;
+                }
+
                 if (IsAppVisible && Form.ActiveForm == this)
                 {
                     this.Hide();
@@ -619,11 +1442,12 @@ namespace bluetooth_turnon
             {
                 // Setup NotifyIcon
                 _trayMenu = new ContextMenuStrip();
+                DarkMenuRenderer.Apply(_trayMenu, S(260f));
                 _trayMenu.Opening += (s, ev) => RebuildTrayMenu();
 
                 _trayIcon = new NotifyIcon();
                 _trayIcon.Text = "Connectify";
-                _trayIcon.Icon = this.Icon;
+                _trayIcon.Icon = _disabledTrayIcon ?? this.Icon;
                 _trayIcon.ContextMenuStrip = _trayMenu;
                 _trayIcon.Visible = true;
                 _trayIcon.DoubleClick += (s, ev) => ShowAndActivate();
@@ -659,33 +1483,9 @@ namespace bluetooth_turnon
                 };
                 _refreshTimer.Start();
 
-                // Enable DoubleBuffered on child scroll panel to prevent GDI repaint flicker
-                SetDoubleBuffered(panelDeviceList);
-                panelDeviceList.MouseUp += (s, ev) =>
-                {
-                    if (ev.Button == MouseButtons.Right && !panelDeviceList.IsDisposed)
-                    {
-                        ShowEmptyAreaContextMenu(Cursor.Position);
-                    }
-                };
-
                 labelDevicesHeader.Text = "PAIRED DEVICES";
                 labelFooter.Text = "Connectify  v2.1.0";
-                CenterHeaderControls();
-
-                if (this.WindowState == FormWindowState.Normal && this.Width > 0 && this.Height > 0)
-                {
-                    this.MinimumSize = new Size(this.Width, Math.Min(this.Height, (int)Math.Round(this.Height * 0.70)));
-                }
-
-                panelHeader.SizeChanged += (s, ev) =>
-                {
-                    if (_isLoaded && !IsDisposed && this.WindowState != FormWindowState.Minimized)
-                    {
-                        CenterHeaderControls();
-                    }
-                };
-                panelDeviceList.SizeChanged += (s, ev) => LayoutDeviceCardsForCurrentSize();
+                LayoutMainShell();
 
                 RegisterGlobalHotkey();
                 SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -738,7 +1538,7 @@ namespace bluetooth_turnon
         {
             if (_isResetConfirmationOpen || (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress))
             {
-                MessageBox.Show("A Bluetooth reset is already in progress.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                DarkConfirmDialog.ShowInfo(this, "Reset Bluetooth", "A Bluetooth reset is already in progress.", isWarning: false);
                 return;
             }
 
@@ -759,37 +1559,22 @@ namespace bluetooth_turnon
 
                 if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested) return;
 
-                if (hasPeripherals)
-                {
-                    var confirm = MessageBox.Show(
-                        $"Warning: An active input peripheral '{hidName}' ({hidType}) is currently connected.\n\n" +
-                        "Resetting Bluetooth will cycle adapter power and temporarily disconnect your mouse/keyboard.\n\n" +
-                        "Do you want to continue?",
-                        "Reset Bluetooth",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Warning);
+                bool confirmed = hasPeripherals
+                    ? DarkConfirmDialog.ShowPeripheralResetWarning(this, hidName, hidType)
+                    : DarkConfirmDialog.ShowStandardResetConfirm(this);
 
-                    if (confirm != DialogResult.Yes) return;
-                }
-                else
-                {
-                    var confirm = MessageBox.Show(
-                        "Resetting Bluetooth will power cycle the adapter and temporarily disconnect all connected Bluetooth devices.\n\n" +
-                        "Do you want to continue?",
-                        "Reset Bluetooth",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Question);
-
-                    if (confirm != DialogResult.Yes) return;
-                }
+                if (!confirmed) return;
 
                 if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested) return;
 
                 if (_devicePresenter != null && _devicePresenter.IsRadioBounceInProgress)
                 {
-                    MessageBox.Show("A Bluetooth reset is already in progress.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    DarkConfirmDialog.ShowInfo(this, "Reset Bluetooth", "A Bluetooth reset is already in progress.", isWarning: false);
                     return;
                 }
+
+                ClearCardFeedbackHolds();
+                _devicePresenter?.CancelAllOperations(userRequestedAdapterOff: false);
 
                 SetUiState(AdapterUiState.Reconnecting);
                 bool resetOk = _devicePresenter != null
@@ -799,7 +1584,7 @@ namespace bluetooth_turnon
                 {
                     if (!resetOk)
                     {
-                        MessageBox.Show("Bluetooth reset failed or was cancelled.", "Reset Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        DarkConfirmDialog.ShowInfo(this, "Reset Bluetooth", "Bluetooth reset failed or was cancelled.", isWarning: true);
                     }
                     await RefreshAdapterStateAsync();
                     await RefreshDevicesIfIdleAsync(force: true);
@@ -851,8 +1636,8 @@ namespace bluetooth_turnon
             {
                 if (isEnabled == true)
                 {
-                    bool wasShowingDisabledOrNoAdapter = _emptyLabel != null && !_emptyLabel.IsDisposed && _emptyLabel.Visible &&
-                        (_emptyLabel.Text == "Bluetooth is turned off" || _emptyLabel.Text == "No Bluetooth adapter found");
+                    bool wasShowingDisabledOrNoAdapter = _emptyStateCard != null && !_emptyStateCard.IsDisposed && _emptyStateCard.Visible &&
+                        (previousState == AdapterUiState.Disabled || previousState == AdapterUiState.NoAdapter);
                     SetUiState(AdapterUiState.Enabled);
                     if (!_isTogglingAdapter)
                     {
@@ -860,6 +1645,7 @@ namespace bluetooth_turnon
                     }
                     on_off.Checked = true;
                     on_off.Value = true;
+                    on_off.Invalidate();
                     _bluetoothManager.StartDeviceWatcher();
 
                     shouldRefreshDevices = refreshDevicesOnEnable && !_isTogglingAdapter && !_cts.IsCancellationRequested && !IsDisposed &&
@@ -882,6 +1668,7 @@ namespace bluetooth_turnon
                     }
                     on_off.Checked = false;
                     on_off.Value = false;
+                    on_off.Invalidate();
                     _bluetoothManager.StopDeviceWatcher();
                     // Clear device list immediately when adapter is off
                     BuildDeviceCards(new List<DeviceInfo>(), force: true);
@@ -900,6 +1687,7 @@ namespace bluetooth_turnon
                     on_off.Enabled = false;
                     on_off.Checked = false;
                     on_off.Value = false;
+                    on_off.Invalidate();
                     _bluetoothManager.StopDeviceWatcher();
                     BuildDeviceCards(new List<DeviceInfo>(), force: true);
                 }
@@ -1239,7 +2027,7 @@ namespace bluetooth_turnon
         }
 
         /// <summary>
-        /// Updates operation feedback text and color safely on typeLabel.
+        /// Updates operation feedback text and color safely on a device card.
         /// </summary>
         private void UpdateOperationFeedback(ulong address, string text, Color color, Label originalLabel = null)
         {
@@ -1250,46 +2038,16 @@ namespace bluetooth_turnon
                 return;
             }
 
-            if (originalLabel != null && !originalLabel.IsDisposed)
+            if (_cardViews.TryGetValue(address, out var view) && view.Card != null && !view.Card.IsDisposed)
             {
-                originalLabel.Text = text;
-                originalLabel.ForeColor = color;
-                return;
-            }
-
-            if (_cardViews.TryGetValue(address, out var view) && view.TypeLabel != null && !view.TypeLabel.IsDisposed)
-            {
-                view.TypeLabel.Text = text;
-                view.TypeLabel.ForeColor = color;
-                return;
-            }
-
-            // Fallback: If card is tracked via panel controls
-            if (panelDeviceList.IsHandleCreated && !panelDeviceList.IsDisposed)
-            {
-                foreach (Control ctrl in panelDeviceList.Controls)
-                {
-                    if (ctrl is Panel p && !p.IsDisposed && p.Tag is ulong cardAddr && cardAddr == address)
-                    {
-                        foreach (Control child in p.Controls)
-                        {
-                            if (child is Label lbl && lbl.Name == "typeLabel" && !lbl.IsDisposed)
-                            {
-                                lbl.Text = text;
-                                lbl.ForeColor = color;
-                                return;
-                            }
-                        }
-                    }
-                }
+                bool isError = color.R > 200 && color.G < 130;
+                view.SetFeedbackOverride(text, color, isInFlight: !isError, isErrorHold: isError);
             }
         }
 
-
-
         /// <summary>
-        /// Reconciles panelDeviceList in-place diffing by address, updating labels, icons,
-        /// and positions without destroying controls under cursor (Fix Issues #27, #28, #36).
+        /// Reconciles the slim-scrollbar device container in-place diffing by address,
+        /// preserving control instances to eliminate handle churn and flicker.
         /// </summary>
         private void BuildDeviceCards(IReadOnlyList<DeviceInfo> devices, bool force = false)
         {
@@ -1303,73 +2061,71 @@ namespace bluetooth_turnon
 
             if (this.IsDisposed || !this.IsHandleCreated) return;
 
+            // Always feed the FULL unfiltered device list to tray tooltip/badge/low-battery alerts
             UpdateTrayVisualsAndAlerts(devices);
 
-            panelDeviceList.SuspendLayout();
+            int totalCount = devices != null ? devices.Count : 0;
+            int connCount = 0;
+            if (devices != null)
+            {
+                for (int i = 0; i < devices.Count; i++)
+                {
+                    if (devices[i] != null && devices[i].IsConnected) connCount++;
+                }
+            }
+            _totalPairedCount = totalCount;
+            _connectedCount = connCount;
+            _sectionHeaderPanel?.Invalidate();
+
+            // Apply UI filter pill ("All" vs "Active") only when adapter is not disabled/turning off/absent
+            List<DeviceInfo> visibleDevices = new List<DeviceInfo>();
+            if (devices != null &&
+                _currentUiState != AdapterUiState.Disabled &&
+                _currentUiState != AdapterUiState.TurningOff &&
+                _currentUiState != AdapterUiState.NoAdapter)
+            {
+                for (int i = 0; i < devices.Count; i++)
+                {
+                    var d = devices[i];
+                    if (d == null) continue;
+                    if (_showActiveOnly && !d.IsConnected) continue;
+                    visibleDevices.Add(d);
+                }
+            }
+
+            var host = _deviceScrollContainer.ContentHost;
+            host.SuspendLayout();
             try
             {
-                if (devices == null || devices.Count == 0)
+                if (visibleDevices.Count == 0)
                 {
-                    // Dispose and clear all existing device cards
                     foreach (var view in _cardViews.Values)
                     {
                         try { view.Card.Dispose(); } catch { }
                     }
                     _cardViews.Clear();
+                    _orderedCardAddresses.Clear();
+                    _deviceScrollContainer.SetContentHeight(0, resetScroll: true);
+                    _deviceScrollContainer.Visible = false;
 
-                    string emptyMessage = "No paired devices found";
-                    if (_currentUiState == AdapterUiState.Disabled || _currentUiState == AdapterUiState.TurningOff || labelStatus.Text == "Disabled" || labelStatus.Text == "Turning Off...")
-                    {
-                        emptyMessage = "Bluetooth is turned off";
-                    }
-                    else if (_currentUiState == AdapterUiState.NoAdapter || labelStatus.Text == "No Adapter")
-                    {
-                        emptyMessage = "No Bluetooth adapter found";
-                    }
+                    ConfigureEmptyStateForCurrentUiState(totalCount);
 
-                    if (_emptyLabel == null || _emptyLabel.IsDisposed)
-                    {
-                        _emptyLabel = new Label
-                        {
-                            ForeColor = Color.FromArgb(100, 100, 120),
-                            Font = EmptyStateFont,
-                            AutoSize = false,
-                            TextAlign = ContentAlignment.MiddleCenter,
-                            Size = new Size(panelDeviceList.ClientSize.Width, 80),
-                            Location = new Point(0, 20),
-                            BackColor = Color.Transparent
-                        };
-                        _emptyLabel.MouseUp += (s, ev) =>
-                        {
-                            if (ev.Button == MouseButtons.Right && !_emptyLabel.IsDisposed)
-                            {
-                                ShowEmptyAreaContextMenu(Cursor.Position);
-                            }
-                        };
-                        panelDeviceList.Controls.Add(_emptyLabel);
-                    }
-                    _emptyLabel.Text = emptyMessage;
-                    _emptyLabel.Visible = true;
-                    _emptyLabel.Width = panelDeviceList.ClientSize.Width;
-                    panelDeviceList.AutoScrollMinSize = new Size(0, 0);
+                    _emptyStateCard.Visible = true;
                     return;
                 }
 
-                // Non-empty device list: hide empty label
-                if (_emptyLabel != null && !_emptyLabel.IsDisposed)
-                {
-                    _emptyLabel.Visible = false;
-                }
+                _emptyStateCard.Visible = false;
+                _deviceScrollContainer.Visible = true;
 
-                ComputeDeviceListMetrics(devices.Count, out int cardWidth, out int cardHeight, out int totalHeight, out int batteryColX);
+                ComputeDeviceListMetrics(visibleDevices.Count, out int cardWidth, out int cardHeight, out int cardGap, out int totalHeight);
+                _deviceScrollContainer.SetContentHeight(totalHeight);
+                ComputeDeviceListMetrics(visibleDevices.Count, out cardWidth, out cardHeight, out cardGap, out totalHeight);
 
-                string assetsDir = Path.Combine(Application.StartupPath, "assets");
-
-                // 1) Remove stale cards for devices no longer paired/present
+                // 1) Remove stale cards
                 var activeAddresses = new HashSet<ulong>();
-                for (int i = 0; i < devices.Count; i++)
+                for (int i = 0; i < visibleDevices.Count; i++)
                 {
-                    activeAddresses.Add(devices[i].Address);
+                    activeAddresses.Add(visibleDevices[i].Address);
                 }
 
                 var staleAddresses = new List<ulong>();
@@ -1386,54 +2142,63 @@ namespace bluetooth_turnon
                     if (_cardViews.TryGetValue(addr, out var view))
                     {
                         _cardViews.Remove(addr);
-                        panelDeviceList.Controls.Remove(view.Card);
+                        host.Controls.Remove(view.Card);
                         try { view.Card.Dispose(); } catch { }
                     }
                 }
 
-                int scrollY = panelDeviceList.AutoScrollPosition.Y;
-
-                // 2) Reconcile each device card in order
-                for (int i = 0; i < devices.Count; i++)
+                // 2) Reconcile each visible card in order
+                _orderedCardAddresses.Clear();
+                for (int i = 0; i < visibleDevices.Count; i++)
                 {
-                    var device = devices[i];
-                    bool isOdd = (i % 2 == 0);
-                    Color baseBgColor = isOdd ? RowColorOdd : RowColorEven;
-                    Color hoverBgColor = Color.FromArgb(baseBgColor.R + 10, baseBgColor.G + 10, baseBgColor.B + 15);
-                    int targetY = (i * cardHeight) + scrollY;
+                    var device = visibleDevices[i];
+                    _orderedCardAddresses.Add(device.Address);
+                    int targetY = i * (cardHeight + cardGap);
 
-                    Color accentColor = GetDeviceAccentColor(device.DeviceType);
+                    Color accentColor = ConnectifyTheme.GetDeviceAccentColor(device.DeviceType);
                     if (!device.IsConnected)
                     {
-                        accentColor = Color.FromArgb(70, 70, 80);
+                        accentColor = Color.FromArgb(0x47, 0x55, 0x69);
                     }
 
-                    Color nameColor = device.IsConnected ? Color.FromArgb(220, 220, 235) : Color.FromArgb(140, 140, 150);
+                    Color baseBgColor = device.IsConnected ? ConnectifyTheme.CardConnectedBottom : ConnectifyTheme.CardDisconnected;
+                    Color hoverBgColor = ConnectifyTheme.CardHoverBottom;
+                    Color nameColor = device.IsConnected ? ConnectifyTheme.TextPrimary : ConnectifyTheme.TextSecondary;
+
                     string inFlightText = null;
                     Color inFlightColor = Color.Empty;
+                    bool isInFlight = false;
+                    bool isErrorHold = false;
                     if (_devicePresenter.TryGetInFlightStatus(device.Address, out string ifText, out Color ifColor) && !string.IsNullOrEmpty(ifText))
                     {
                         inFlightText = ifText;
                         inFlightColor = ifColor;
+                        isInFlight = true;
                     }
                     else if (_cardFeedbackHolds.TryGetValue(device.Address, out var hold) && !string.IsNullOrEmpty(hold.Text))
                     {
                         inFlightText = hold.Text;
                         inFlightColor = hold.Color;
+                        isErrorHold = true;
                     }
 
                     bool isAutoConnect = _preferences.IsAutoConnectEnabled(device.Address);
+                    string shortType = GetCompactDeviceTypeLabel(device.DeviceType);
                     string typeLabelText = device.IsConnected
-                        ? $"Connected  \u2022  {(isAutoConnect ? "Auto  \u2022  " : "")}{(device.BatteryPercent.HasValue ? GetCompactDeviceTypeLabel(device.DeviceType) : GetDeviceTypeLabel(device.DeviceType))}"
-                        : (isAutoConnect ? $"{GetDeviceTypeLabel(device.DeviceType)}  \u2022  Auto" : GetDeviceTypeLabel(device.DeviceType));
+                        ? $"Connected  \u2022  {shortType}"
+                        : $"Disconnected  \u2022  {shortType}";
                     Color typeLabelColor = device.IsConnected
-                        ? Color.FromArgb(220, accentColor.R, accentColor.G, accentColor.B)
-                        : Color.FromArgb(100, 100, 110);
+                        ? ConnectifyTheme.TextSecondary
+                        : ConnectifyTheme.TextMuted;
+                    Color statusDotColor = isErrorHold ? ConnectifyTheme.Coral
+                        : (isInFlight ? ConnectifyTheme.Amber
+                        : (device.IsConnected ? ConnectifyTheme.Emerald : Color.Empty));
 
-                    string batteryText = device.BatteryPercent.HasValue ? $"{device.BatteryPercent.Value}%" : "";
-                    Color batteryColor = GetBatteryColor(device.BatteryPercent);
-                    string batteryIcon = GetBatteryIconFileName(device.BatteryPercent);
-                    string iconFile = GetDeviceIconFileName(device.DeviceType);
+                    int? clampedBatt = device.BatteryPercent.HasValue
+                        ? Math.Max(0, Math.Min(100, device.BatteryPercent.Value))
+                        : (int?)null;
+                    string batteryText = clampedBatt.HasValue ? $"{clampedBatt.Value}%" : "";
+                    Color batteryColor = ConnectifyTheme.GetBatteryColor(clampedBatt);
 
                     var vm = new DeviceViewModel(
                         device,
@@ -1448,16 +2213,16 @@ namespace bluetooth_turnon
                         typeLabelColor,
                         batteryText,
                         batteryColor,
-                        batteryIcon,
-                        iconFile);
+                        null,
+                        null,
+                        isAutoConnect: isAutoConnect,
+                        isInFlight: isInFlight,
+                        isErrorHold: isErrorHold,
+                        statusDotColor: statusDotColor);
 
                     if (_cardViews.TryGetValue(device.Address, out var view))
                     {
-                        DeviceCardFactory.UpdateCardView(view, vm, device, targetY, cardWidth, cardHeight, batteryColX, assetsDir, LoadCachedIcon);
-                        if (panelDeviceList.Controls.GetChildIndex(view.Card) != i)
-                        {
-                            panelDeviceList.Controls.SetChildIndex(view.Card, i);
-                        }
+                        DeviceCardFactory.UpdateCardView(view, vm, device, targetY, cardWidth, cardHeight);
                     }
                     else
                     {
@@ -1467,102 +2232,168 @@ namespace bluetooth_turnon
                             targetY,
                             cardWidth,
                             cardHeight,
-                            batteryColX,
-                            assetsDir,
-                            CardNameFont,
-                            CardTypeFont,
-                            CardBatteryFont,
-                            LoadCachedIcon,
                             OnCardClick,
+                            OnCardRightClick,
                             OnCardRightClick);
 
                         _cardViews[device.Address] = newView;
-                        panelDeviceList.Controls.Add(newView.Card);
-                        if (panelDeviceList.Controls.GetChildIndex(newView.Card) != i)
-                        {
-                            panelDeviceList.Controls.SetChildIndex(newView.Card, i);
-                        }
+                        host.Controls.Add(newView.Card);
                     }
                 }
-
-                panelDeviceList.AutoScrollMinSize = new Size(0, totalHeight);
             }
             finally
             {
-                panelDeviceList.ResumeLayout(true);
+                host.ResumeLayout(true);
             }
-
-            panelDeviceList.HorizontalScroll.Maximum = 0;
-            panelDeviceList.HorizontalScroll.Enabled = false;
-            panelDeviceList.HorizontalScroll.Visible = false;
         }
 
         private void CenterHeaderControls()
         {
-            if (IsDisposed || Disposing) return;
-
-            labelBluetooth.Left = 0;
-            labelBluetooth.Width = panelHeader.Width;
-            labelBluetooth.TextAlignment = ContentAlignment.MiddleCenter;
-
-            labelStatus.Left = 0;
-            labelStatus.Width = panelHeader.Width;
-            labelStatus.TextAlignment = ContentAlignment.MiddleCenter;
-
-            pictureBoxBT.Left = (panelHeader.Width - pictureBoxBT.Width) / 2;
-            on_off.Left = (panelHeader.Width - on_off.Width) / 2;
-
-            labelDevicesHeader.Width = Math.Max(0, this.ClientSize.Width - 40);
-
-            labelFooter.Left = 0;
-            labelFooter.Width = this.ClientSize.Width;
-            labelFooter.TextAlignment = ContentAlignment.MiddleCenter;
+            LayoutMainShell();
         }
 
-        private void ComputeDeviceListMetrics(int deviceCount, out int cardWidth, out int cardHeight, out int totalHeight, out int batteryColX)
+        private void ComputeDeviceListMetrics(int deviceCount, out int cardWidth, out int cardHeight, out int cardGap, out int totalHeight)
         {
-            cardHeight = 72;
-            totalHeight = deviceCount * cardHeight;
-            bool needsVerticalScroll = totalHeight > panelDeviceList.ClientSize.Height;
-            int availableWidth = panelDeviceList.Width;
-            cardWidth = needsVerticalScroll
-                ? (availableWidth - SystemInformation.VerticalScrollBarWidth)
-                : availableWidth;
-            cardWidth = Math.Max(160, cardWidth);
-            const int batteryColWidth = 76;
-            const int rightPad = 10;
-            batteryColX = Math.Max(80, cardWidth - batteryColWidth - rightPad);
+            cardHeight = S(76f);
+            cardGap = S(8f);
+            totalHeight = deviceCount > 0 ? (deviceCount * cardHeight + (deviceCount - 1) * cardGap + S(4f)) : 0;
+
+            int padR = S(16f);
+            int rightReserve = _deviceScrollContainer.IsScrollBarVisible ? S(14f) : padR;
+            cardWidth = Math.Max(S(180f), _deviceScrollContainer.ClientSize.Width - rightReserve);
+        }
+
+        private void ConfigureEmptyStateForCurrentUiState(int totalPairedCount)
+        {
+            if (_emptyStateCard == null || _emptyStateCard.IsDisposed) return;
+
+            if (_currentUiState == AdapterUiState.TurningOn)
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.Bluetooth,
+                    "Turning Bluetooth on...",
+                    "Initializing your Bluetooth adapter and loading paired devices.",
+                    null,
+                    null,
+                    FluentButtonVariant.Secondary,
+                    null);
+            }
+            else if (_currentUiState == AdapterUiState.TurningOff)
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.BluetoothDisabled,
+                    "Turning Bluetooth off...",
+                    "Disconnecting active devices and powering down the adapter.",
+                    null,
+                    null,
+                    FluentButtonVariant.Secondary,
+                    null);
+            }
+            else if (_currentUiState == AdapterUiState.Reconnecting)
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.Restart,
+                    "Reconnecting Bluetooth...",
+                    "Power-cycling the Bluetooth adapter. Please wait a moment.",
+                    null,
+                    null,
+                    FluentButtonVariant.Secondary,
+                    null);
+            }
+            else if (_currentUiState == AdapterUiState.Disabled)
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.BluetoothDisabled,
+                    "Bluetooth is turned off",
+                    "Turn Bluetooth on to view and manage your paired devices.",
+                    "Turn On Bluetooth",
+                    UiGlyph.Bluetooth,
+                    FluentButtonVariant.PrimaryBlue,
+                    () => _ = SetAdapterStateFromUiAsync(true));
+            }
+            else if (_currentUiState == AdapterUiState.NoAdapter)
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.UsbOff,
+                    "No Bluetooth adapter found",
+                    "Plug in a Bluetooth adapter or enable it in Windows Device Manager.",
+                    null,
+                    null,
+                    FluentButtonVariant.Secondary,
+                    null);
+            }
+            else if (_showActiveOnly && totalPairedCount > 0)
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.Bluetooth,
+                    "No active devices",
+                    "None of your paired devices are currently connected.",
+                    "Show All Devices",
+                    null,
+                    FluentButtonVariant.Secondary,
+                    () => _filterSegment.SelectedIndex = 0);
+            }
+            else
+            {
+                _emptyStateCard.Configure(
+                    UiGlyph.Bluetooth,
+                    "No paired devices found",
+                    "Pair headphones, earbuds, mice, or controllers via Windows.",
+                    "Pair New Device",
+                    UiGlyph.Plus,
+                    FluentButtonVariant.Secondary,
+                    OpenWindowsBluetoothSettings);
+            }
+        }
+
+        private void ClearCardFeedbackOverrideIfIdle(ulong address)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (CheckInvokeRequired())
+            {
+                SafeBeginInvoke(() => ClearCardFeedbackOverrideIfIdle(address));
+                return;
+            }
+            if (!_cardFeedbackHolds.ContainsKey(address) &&
+                (_devicePresenter == null || !_devicePresenter.TryGetInFlightStatus(address, out _, out _)) &&
+                _cardViews.TryGetValue(address, out var view))
+            {
+                view.ClearFeedbackOverride();
+            }
         }
 
         private void LayoutDeviceCardsForCurrentSize()
         {
-            if (!_isLoaded || IsDisposed || !IsHandleCreated || this.WindowState == FormWindowState.Minimized || panelDeviceList.Width <= 0)
+            if (!_uiShellInitialized || IsDisposed || !IsHandleCreated || this.WindowState == FormWindowState.Minimized)
                 return;
-
-            if (_emptyLabel != null && !_emptyLabel.IsDisposed)
-            {
-                _emptyLabel.Width = panelDeviceList.ClientSize.Width;
-            }
 
             if (_cardViews.Count == 0) return;
 
-            ComputeDeviceListMetrics(_cardViews.Count, out int cardWidth, out int cardHeight, out _, out int batteryColX);
-            panelDeviceList.SuspendLayout();
+            ComputeDeviceListMetrics(_orderedCardAddresses.Count, out int cardWidth, out int cardHeight, out int cardGap, out int totalHeight);
+            _deviceScrollContainer.SetContentHeight(totalHeight);
+            ComputeDeviceListMetrics(_orderedCardAddresses.Count, out cardWidth, out cardHeight, out cardGap, out totalHeight);
+
+            var host = _deviceScrollContainer.ContentHost;
+            host.SuspendLayout();
             try
             {
-                foreach (var view in _cardViews.Values)
+                for (int i = 0; i < _orderedCardAddresses.Count; i++)
                 {
-                    DeviceCardFactory.ResizeCardView(view, cardWidth, cardHeight, batteryColX);
+                    if (_cardViews.TryGetValue(_orderedCardAddresses[i], out var view) && view?.Card != null && !view.Card.IsDisposed)
+                    {
+                        int targetY = i * (cardHeight + cardGap);
+                        if (view.Card.Location.Y != targetY || view.Card.Location.X != 0)
+                        {
+                            view.Card.Location = new Point(0, targetY);
+                        }
+                        DeviceCardFactory.ResizeCardView(view, cardWidth, cardHeight);
+                    }
                 }
             }
             finally
             {
-                panelDeviceList.ResumeLayout(true);
+                host.ResumeLayout(true);
             }
-
-            panelDeviceList.HorizontalScroll.Maximum = 0;
-            panelDeviceList.HorizontalScroll.Enabled = false;
-            panelDeviceList.HorizontalScroll.Visible = false;
         }
 
         private void ClearCardFeedbackHolds()
@@ -1648,31 +2479,31 @@ namespace bluetooth_turnon
             if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested || device == null)
                 return;
 
+            ulong addr = device.Address;
             try
             {
-                ulong addr = device.Address;
                 if (_cardFeedbackHolds.ContainsKey(addr) || _devicePresenter.TryGetInFlightStatus(addr, out _, out _))
                 {
                     return;
                 }
 
-                Label targetLabel = (view != null && view.TypeLabel != null && !view.TypeLabel.IsDisposed) ? view.TypeLabel : null;
                 bool userIntentConnect = !device.IsConnected;
                 BluetoothManager.Log($"User clicked device '{device.Name}' ({addr:X12}), requestedAction={(userIntentConnect ? "Connect" : "Disconnect")}");
 
                 // Immediate visual feedback upon click (Fix Issue #12)
-                UpdateOperationFeedback(addr, userIntentConnect ? "Connecting..." : "Disconnecting...", Color.FromArgb(255, 190, 50), targetLabel);
+                UpdateOperationFeedback(addr, userIntentConnect ? "Connecting..." : "Disconnecting...", ConnectifyTheme.Amber);
 
                 DeviceOperationResult result = await _devicePresenter.ExecuteDeviceToggleAsync(
                     device,
                     _cts.Token,
-                    (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor, targetLabel)
+                    (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor)
                 );
 
                 if (this.IsDisposed || this.Disposing || !this.IsHandleCreated || _cts.IsCancellationRequested) return;
 
                 if (result.Status == DeviceOperationStatus.Cancelled)
                 {
+                    ClearCardFeedbackOverrideIfIdle(addr);
                     if (result.Message == "Operation already in flight" ||
                         _isTogglingAdapter ||
                         _cts.IsCancellationRequested ||
@@ -1705,7 +2536,7 @@ namespace bluetooth_turnon
 
                         if (!string.IsNullOrEmpty(feedbackText))
                         {
-                            UpdateOperationFeedback(addr, feedbackText, feedbackColor, (targetLabel != null && !targetLabel.IsDisposed) ? targetLabel : null);
+                            UpdateOperationFeedback(addr, feedbackText, feedbackColor);
                         }
 
                         try
@@ -1745,6 +2576,10 @@ namespace bluetooth_turnon
             catch (Exception ex)
             {
                 BluetoothManager.Log($"TriggerDeviceToggleAsync exception: {ex.Message}");
+            }
+            finally
+            {
+                ClearCardFeedbackOverrideIfIdle(addr);
             }
         }
 
@@ -1804,9 +2639,17 @@ namespace bluetooth_turnon
 
             DisposeContextMenu(ref _cardContextMenu);
             _cardContextMenu = new ContextMenuStrip();
+            DarkMenuRenderer.Apply(_cardContextMenu, S(252f));
 
-            var toggleItem = new ToolStripMenuItem(device.IsConnected ? "Disconnect" : "Connect");
-            toggleItem.Enabled = !isInFlight && _currentUiState == AdapterUiState.Enabled;
+            var toggleItem = new ToolStripMenuItem(device.IsConnected ? "Disconnect" : "Connect")
+            {
+                Enabled = !isInFlight && _currentUiState == AdapterUiState.Enabled,
+                Tag = new DarkMenuItemMeta
+                {
+                    IconGlyph = device.IsConnected ? UiGlyph.LinkOff : UiGlyph.Bluetooth,
+                    IconColor = ConnectifyTheme.TextPrimary
+                }
+            };
             toggleItem.Click += (s, ev) => _ = TriggerDeviceToggleAsync(device, view);
             _cardContextMenu.Items.Add(toggleItem);
 
@@ -1829,8 +2672,16 @@ namespace bluetooth_turnon
 
             _cardContextMenu.Items.Add(new ToolStripSeparator());
 
-            var unpairItem = new ToolStripMenuItem("Remove / Unpair Device…");
-            unpairItem.Enabled = !isInFlight;
+            var unpairItem = new ToolStripMenuItem("Remove / Unpair Device\u2026")
+            {
+                Enabled = !isInFlight,
+                Tag = new DarkMenuItemMeta
+                {
+                    IsDestructive = true,
+                    IconGlyph = UiGlyph.Trash,
+                    IconColor = ConnectifyTheme.Coral
+                }
+            };
             unpairItem.Click += (s, ev) => _ = UnpairDeviceWithConfirmationAsync(device, view);
             _cardContextMenu.Items.Add(unpairItem);
 
@@ -1844,7 +2695,27 @@ namespace bluetooth_turnon
 
             DisposeContextMenu(ref _cardContextMenu);
             _cardContextMenu = new ContextMenuStrip();
-            _cardContextMenu.Items.Add("Pair New Device…", null, (s, ev) => OpenWindowsBluetoothSettings());
+            DarkMenuRenderer.Apply(_cardContextMenu, S(200f));
+
+            var pairItem = new ToolStripMenuItem("Pair New Device\u2026")
+            {
+                Tag = new DarkMenuItemMeta { IconGlyph = UiGlyph.Plus, IconColor = ConnectifyTheme.PrimaryText }
+            };
+            pairItem.Click += (s, ev) => OpenWindowsBluetoothSettings();
+            _cardContextMenu.Items.Add(pairItem);
+
+            var refreshItem = new ToolStripMenuItem("Refresh Devices")
+            {
+                Enabled = _currentUiState == AdapterUiState.Enabled && !_isTogglingAdapter,
+                Tag = new DarkMenuItemMeta { IconGlyph = UiGlyph.Refresh, IconColor = ConnectifyTheme.TextSecondary }
+            };
+            refreshItem.Click += async (s, ev) =>
+            {
+                _bluetoothManager.InvalidateDeviceSnapshotCache();
+                await RefreshDevicesIfIdleAsync(force: true);
+            };
+            _cardContextMenu.Items.Add(refreshItem);
+
             _cardContextMenu.Show(screenPoint);
         }
 
@@ -1857,7 +2728,7 @@ namespace bluetooth_turnon
             catch (Exception ex)
             {
                 BluetoothManager.Log($"OpenWindowsBluetoothSettings exception: {ex.Message}");
-                MessageBox.Show("Could not open Windows Bluetooth Settings.", "Connectify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DarkConfirmDialog.ShowInfo(this, "Connectify", "Could not open Windows Bluetooth Settings.", isWarning: true);
             }
         }
 
@@ -1866,29 +2737,23 @@ namespace bluetooth_turnon
             if (device == null || IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested)
                 return;
 
+            ulong addr = device.Address;
             try
             {
-                string prompt = $"Remove and unpair '{device.Name}' from Windows Bluetooth?\n\nYou will need to pair it again to reconnect.";
-                DialogResult confirm = (IsAppVisible && IsHandleCreated)
-                    ? MessageBox.Show(this, prompt, "Unpair Device", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
-                    : MessageBox.Show(prompt, "Unpair Device", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-
-                if (confirm != DialogResult.Yes) return;
+                if (!DarkConfirmDialog.ShowUnpairConfirm(this, device.Name)) return;
                 if (IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested) return;
 
-                ulong addr = device.Address;
                 if (_cardFeedbackHolds.ContainsKey(addr) || _devicePresenter.TryGetInFlightStatus(addr, out _, out _))
                 {
                     return;
                 }
 
-                Label targetLabel = (view != null && view.TypeLabel != null && !view.TypeLabel.IsDisposed) ? view.TypeLabel : null;
-                UpdateOperationFeedback(addr, "Unpairing...", Color.FromArgb(255, 190, 50), targetLabel);
+                UpdateOperationFeedback(addr, "Unpairing...", ConnectifyTheme.Amber);
 
                 DeviceOperationResult result = await _devicePresenter.ExecuteDeviceUnpairAsync(
                     device,
                     _cts.Token,
-                    (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor, targetLabel));
+                    (statusText, statusColor) => UpdateOperationFeedback(addr, statusText, statusColor));
 
                 if (IsDisposed || Disposing || !IsHandleCreated || _cts.IsCancellationRequested) return;
 
@@ -1924,7 +2789,11 @@ namespace bluetooth_turnon
                     }
                     await RefreshDevicesOrTrayAfterActionAsync();
                 }
-                else if (result.Status != DeviceOperationStatus.Cancelled)
+                else if (result.Status == DeviceOperationStatus.Cancelled)
+                {
+                    ClearCardFeedbackOverrideIfIdle(addr);
+                }
+                else
                 {
                     string errText = result.Status == DeviceOperationStatus.AccessDenied ? "Elevation required" : "Unpair failed";
                     Color errColor = Color.FromArgb(230, 80, 80);
@@ -1932,7 +2801,7 @@ namespace bluetooth_turnon
                     {
                         long holdToken = ++_nextFeedbackHoldToken;
                         _cardFeedbackHolds[addr] = new CardFeedbackHold(holdToken, errText, errColor, holdCts);
-                        UpdateOperationFeedback(addr, errText, errColor, (targetLabel != null && !targetLabel.IsDisposed) ? targetLabel : null);
+                        UpdateOperationFeedback(addr, errText, errColor);
                         try { await Task.Delay(1500, holdCts.Token); }
                         catch (OperationCanceledException) { }
                         finally
@@ -1956,6 +2825,10 @@ namespace bluetooth_turnon
             catch (Exception ex)
             {
                 BluetoothManager.Log($"UnpairDeviceWithConfirmationAsync exception: {ex.Message}");
+            }
+            finally
+            {
+                ClearCardFeedbackOverrideIfIdle(addr);
             }
         }
 
@@ -2006,24 +2879,32 @@ namespace bluetooth_turnon
                 ? TrayStatusFormatter.GetLowestConnectedBattery(summaries)
                 : null;
 
-            if (lowestBatt != _lastTrayBadgeLevel)
+            int targetMode = lowestBatt.HasValue ? 2 : (_currentUiState == AdapterUiState.Enabled ? 1 : 0);
+
+            if (targetMode != _lastTrayIconMode || (targetMode == 2 && lowestBatt != _lastTrayBadgeLevel))
             {
                 Icon oldDynamic = _dynamicTrayIcon;
                 Icon nextDynamic = null;
                 try
                 {
-                    if (lowestBatt.HasValue)
+                    if (targetMode == 2)
                     {
                         nextDynamic = TrayIconRenderer.CreateBatteryBadgeIcon(lowestBatt.Value);
                         _trayIcon.Icon = nextDynamic;
                         _dynamicTrayIcon = nextDynamic;
                     }
+                    else if (targetMode == 1)
+                    {
+                        _trayIcon.Icon = _activeTrayIcon ?? this.Icon;
+                        _dynamicTrayIcon = null;
+                    }
                     else
                     {
-                        _trayIcon.Icon = this.Icon;
+                        _trayIcon.Icon = _disabledTrayIcon ?? this.Icon;
                         _dynamicTrayIcon = null;
                     }
                     _lastTrayBadgeLevel = lowestBatt;
+                    _lastTrayIconMode = targetMode;
                 }
                 catch (Exception ex)
                 {
@@ -2107,11 +2988,29 @@ namespace bluetooth_turnon
             if (_trayMenu == null || IsDisposed || Disposing) return;
 
             ClearAndDisposeItems(_trayMenu.Items);
+            DarkMenuRenderer.Apply(_trayMenu, S(260f));
 
-            var showHideItem = new ToolStripMenuItem(IsAppVisible ? "Hide Connectify" : "Show Connectify");
-            showHideItem.Font = TrayBoldFont;
+            var showHideItem = new ToolStripMenuItem(IsAppVisible ? "Hide Connectify" : "Show Connectify")
+            {
+                Font = ConnectifyTheme.MenuBoldFont,
+                Tag = new DarkMenuItemMeta
+                {
+                    RightText = _preferences.GlobalHotkeyEnabled ? "Ctrl+Alt+B" : null,
+                    RightColor = ConnectifyTheme.TextSecondary
+                }
+            };
             showHideItem.Click += (s, ev) =>
             {
+                if (DarkConfirmDialog.IsModalOpen)
+                {
+                    ShowAndActivate();
+                    if (OwnedForms != null && OwnedForms.Length > 0)
+                    {
+                        var topOwned = OwnedForms[OwnedForms.Length - 1];
+                        if (topOwned != null && !topOwned.IsDisposed) topOwned.Activate();
+                    }
+                    return;
+                }
                 if (IsAppVisible) this.Hide();
                 else ShowAndActivate();
             };
@@ -2144,8 +3043,11 @@ namespace bluetooth_turnon
             var btToggleItem = new ToolStripMenuItem(btLabel)
             {
                 Checked = isOn,
+                ForeColor = isOn ? ConnectifyTheme.PrimaryText : ConnectifyTheme.TextSecondary,
+                Font = ConnectifyTheme.LabelMediumFont,
                 Enabled = !_isTogglingAdapter && !isBounceRunning &&
-                          (_currentUiState == AdapterUiState.Enabled || _currentUiState == AdapterUiState.Disabled)
+                          (_currentUiState == AdapterUiState.Enabled || _currentUiState == AdapterUiState.Disabled),
+                Tag = new DarkMenuItemMeta { UseAccentDotForCheck = true }
             };
             btToggleItem.Click += (s, ev) => _ = SetAdapterStateFromUiAsync(!isOn);
             _trayMenu.Items.Add(btToggleItem);
@@ -2180,14 +3082,26 @@ namespace bluetooth_turnon
                                     _devicePresenter.TryGetInFlightStatus(dev.Address, out inFlightText, out _) &&
                                     !string.IsNullOrEmpty(inFlightText);
 
-                    string text = inFlight
-                        ? $"{dev.Name} — {inFlightText}"
-                        : (dev.BatteryPercent.HasValue ? $"{dev.Name} ({dev.BatteryPercent.Value}%)" : dev.Name);
+                    int? clampedDevBatt = dev.BatteryPercent.HasValue
+                        ? Math.Max(0, Math.Min(100, dev.BatteryPercent.Value))
+                        : (int?)null;
+                    string text = inFlight ? $"{dev.Name} \u2014 {inFlightText}" : dev.Name;
+                    string rightText = (!inFlight && dev.IsConnected && clampedDevBatt.HasValue)
+                        ? $"{clampedDevBatt.Value}%"
+                        : null;
+                    Color rightColor = ConnectifyTheme.GetBatteryColor(clampedDevBatt);
 
                     var devItem = new ToolStripMenuItem(text)
                     {
                         Checked = dev.IsConnected,
-                        Enabled = isOn && !inFlight && !_cardFeedbackHolds.ContainsKey(dev.Address)
+                        Enabled = isOn && !inFlight && !_cardFeedbackHolds.ContainsKey(dev.Address),
+                        ForeColor = dev.IsConnected ? ConnectifyTheme.TextPrimary : ConnectifyTheme.TextSecondary,
+                        Tag = new DarkMenuItemMeta
+                        {
+                            IsConnectedDeviceCheck = true,
+                            RightText = rightText,
+                            RightColor = rightColor
+                        }
                     };
                     devItem.Click += (s, ev) =>
                     {
@@ -2199,20 +3113,34 @@ namespace bluetooth_turnon
             }
 
             _trayMenu.Items.Add(new ToolStripSeparator());
-            _trayMenu.Items.Add("Pair New Device…", null, (s, ev) => OpenWindowsBluetoothSettings());
+            var pairMenuItem = new ToolStripMenuItem("Pair New Device\u2026")
+            {
+                Tag = new DarkMenuItemMeta { IconGlyph = UiGlyph.Plus, IconColor = ConnectifyTheme.PrimaryText }
+            };
+            pairMenuItem.Click += (s, ev) => OpenWindowsBluetoothSettings();
+            _trayMenu.Items.Add(pairMenuItem);
 
-            var settingsMenu = new ToolStripMenuItem("Settings");
+            var settingsMenu = new ToolStripMenuItem("Settings")
+            {
+                Tag = new DarkMenuItemMeta { IconGlyph = UiGlyph.SettingsGear, IconColor = ConnectifyTheme.TextSecondary }
+            };
+            DarkMenuRenderer.StyleDropDown(settingsMenu.DropDown as ToolStripDropDownMenu);
 
             var startupItem = new ToolStripMenuItem("Start with Windows")
             {
                 Checked = IsStartupEnabled()
             };
-            startupItem.Click += (s, ev) => SetStartup(!IsStartupEnabled());
+            startupItem.Click += (s, ev) =>
+            {
+                SetStartup(!IsStartupEnabled());
+                if (_isSettingsOpen) SyncSettingsPanel();
+            };
             settingsMenu.DropDownItems.Add(startupItem);
 
-            var hotkeyItem = new ToolStripMenuItem("Global Hotkey (Ctrl+Alt+B)")
+            var hotkeyItem = new ToolStripMenuItem("Global Hotkey")
             {
-                Checked = _preferences.GlobalHotkeyEnabled
+                Checked = _preferences.GlobalHotkeyEnabled,
+                Tag = new DarkMenuItemMeta { RightText = "Ctrl+Alt+B", RightColor = ConnectifyTheme.TextSecondary }
             };
             hotkeyItem.Click += (s, ev) =>
             {
@@ -2220,6 +3148,8 @@ namespace bluetooth_turnon
                 _preferences.GlobalHotkeyEnabled = next;
                 if (next) RegisterGlobalHotkey();
                 else UnregisterGlobalHotkey();
+                _footerBar?.Invalidate();
+                if (_isSettingsOpen) SyncSettingsPanel();
             };
             settingsMenu.DropDownItems.Add(hotkeyItem);
 
@@ -2231,15 +3161,22 @@ namespace bluetooth_turnon
             {
                 _preferences.TrayBatteryBadgeEnabled = !_preferences.TrayBatteryBadgeEnabled;
                 UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+                if (_isSettingsOpen) SyncSettingsPanel();
             };
             settingsMenu.DropDownItems.Add(badgeItem);
 
-            var alertsMenu = new ToolStripMenuItem("Low-Battery Alerts");
             bool alertsOn = _preferences.LowBatteryAlertsEnabled;
             int currentThresh = _preferences.LowBatteryThreshold;
+            string alertsTitle = alertsOn ? $"Low-Battery Alerts ({currentThresh}%)" : "Low-Battery Alerts (Off)";
+            var alertsMenu = new ToolStripMenuItem(alertsTitle);
+            DarkMenuRenderer.StyleDropDown(alertsMenu.DropDown as ToolStripDropDownMenu);
 
             var alertsOffItem = new ToolStripMenuItem("Off") { Checked = !alertsOn };
-            alertsOffItem.Click += (s, ev) => { _preferences.LowBatteryAlertsEnabled = false; };
+            alertsOffItem.Click += (s, ev) =>
+            {
+                _preferences.LowBatteryAlertsEnabled = false;
+                if (_isSettingsOpen) SyncSettingsPanel();
+            };
             alertsMenu.DropDownItems.Add(alertsOffItem);
 
             foreach (int pct in new[] { 15, 20, 25 })
@@ -2254,13 +3191,14 @@ namespace bluetooth_turnon
                     _preferences.LowBatteryThreshold = capturedPct;
                     _preferences.LowBatteryAlertsEnabled = true;
                     UpdateTrayVisualsAndAlerts(_lastDevicesSnapshot);
+                    if (_isSettingsOpen) SyncSettingsPanel();
                 };
                 alertsMenu.DropDownItems.Add(pctItem);
             }
             settingsMenu.DropDownItems.Add(alertsMenu);
 
             bool autoBounce = _devicePresenter != null ? _devicePresenter.AllowAutomaticRadioBounce : BluetoothManager.AllowAutomaticRadioBounce;
-            var autoBounceItem = new ToolStripMenuItem("Allow automatic radio bounce")
+            var autoBounceItem = new ToolStripMenuItem("Automatic Radio Bounce")
             {
                 Checked = autoBounce
             };
@@ -2270,18 +3208,32 @@ namespace bluetooth_turnon
                 bool next = !current;
                 if (_devicePresenter != null) _devicePresenter.AllowAutomaticRadioBounce = next;
                 else BluetoothManager.AllowAutomaticRadioBounce = next;
+                if (_isSettingsOpen) SyncSettingsPanel();
             };
             settingsMenu.DropDownItems.Add(autoBounceItem);
 
             settingsMenu.DropDownItems.Add(new ToolStripSeparator());
-            settingsMenu.DropDownItems.Add("Reset Bluetooth (disconnects other devices)", null, async (s, ev) =>
+            var resetItem = new ToolStripMenuItem("Reset Bluetooth")
             {
-                await ResetBluetoothWithConfirmationAsync();
-            });
+                Enabled = _currentUiState == AdapterUiState.Enabled && !_isTogglingAdapter && !isBounceRunning,
+                Tag = new DarkMenuItemMeta
+                {
+                    IsDestructive = true,
+                    IconGlyph = UiGlyph.Restart,
+                    IconColor = ConnectifyTheme.Coral
+                }
+            };
+            resetItem.Click += async (s, ev) => await ResetBluetoothWithConfirmationAsync();
+            settingsMenu.DropDownItems.Add(resetItem);
 
             _trayMenu.Items.Add(settingsMenu);
             _trayMenu.Items.Add(new ToolStripSeparator());
-            _trayMenu.Items.Add("Exit", null, (s, ev) => SafeBeginInvoke(() => Application.Exit()));
+            var exitItem = new ToolStripMenuItem("Exit")
+            {
+                ForeColor = ConnectifyTheme.TextSecondary
+            };
+            exitItem.Click += (s, ev) => SafeBeginInvoke(() => Application.Exit());
+            _trayMenu.Items.Add(exitItem);
         }
 
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
@@ -2371,34 +3323,18 @@ namespace bluetooth_turnon
                         if (dev == null || dev.IsConnected || !targetSet.Contains(dev.Address))
                             continue;
 
-                        bool alreadyConnectedInSnapshot = false;
-                        if (_lastDevicesSnapshot != null)
-                        {
-                            for (int j = 0; j < _lastDevicesSnapshot.Count; j++)
-                            {
-                                var snap = _lastDevicesSnapshot[j];
-                                if (snap != null && snap.Address == dev.Address && snap.IsConnected)
-                                {
-                                    alreadyConnectedInSnapshot = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (alreadyConnectedInSnapshot) continue;
-
                         if (_devicePresenter.TryGetInFlightStatus(dev.Address, out _, out _))
                             continue;
 
                         anyAttempted = true;
-                        _cardViews.TryGetValue(dev.Address, out var view);
-                        Label targetLabel = (view != null && view.TypeLabel != null && !view.TypeLabel.IsDisposed) ? view.TypeLabel : null;
-                        UpdateOperationFeedback(dev.Address, "Connecting...", Color.FromArgb(255, 190, 50), targetLabel);
+                        UpdateOperationFeedback(dev.Address, "Connecting...", ConnectifyTheme.Amber);
 
                         var res = await _devicePresenter.ExecuteDeviceToggleAsync(
                             dev,
                             _cts.Token,
-                            (txt, col) => UpdateOperationFeedback(dev.Address, txt, col, targetLabel));
+                            (txt, col) => UpdateOperationFeedback(dev.Address, txt, col));
 
+                        ClearCardFeedbackOverrideIfIdle(dev.Address);
                         BluetoothManager.Log($"Auto-Connect ({reason}) for '{dev.Name}' ({dev.Address:X12}) -> {res.Status}");
                     }
 
@@ -2606,10 +3542,28 @@ namespace bluetooth_turnon
                 _trayIcon = null;
             }
 
+            if (_customFormIcon != null)
+            {
+                try { _customFormIcon.Dispose(); } catch { }
+                _customFormIcon = null;
+            }
+
             if (_dynamicTrayIcon != null)
             {
                 try { _dynamicTrayIcon.Dispose(); } catch { }
                 _dynamicTrayIcon = null;
+            }
+
+            if (_activeTrayIcon != null)
+            {
+                try { _activeTrayIcon.Dispose(); } catch { }
+                _activeTrayIcon = null;
+            }
+
+            if (_disabledTrayIcon != null)
+            {
+                try { _disabledTrayIcon.Dispose(); } catch { }
+                _disabledTrayIcon = null;
             }
 
             if (_trayMenu != null)

@@ -15,12 +15,18 @@ namespace bluetooth_turnon
         public bool IsConnected { get; }
         public int? BatteryPercent { get; }
 
+        public bool IsAutoConnect { get; }
+        public bool IsInFlight { get; }
+        public bool IsErrorHold { get; }
+        public bool IsCriticalBattery { get; }
+
         public Color BaseBgColor { get; }
         public Color HoverBgColor { get; }
         public Color AccentColor { get; }
         public Color NameColor { get; }
         public string TypeLabelText { get; }
         public Color TypeLabelColor { get; }
+        public Color StatusDotColor { get; }
         public string BatteryText { get; }
         public Color BatteryColor { get; }
         public string BatteryIconFileName { get; }
@@ -40,7 +46,11 @@ namespace bluetooth_turnon
             string batteryText,
             Color batteryColor,
             string batteryIconFileName,
-            string deviceIconFileName)
+            string deviceIconFileName,
+            bool isAutoConnect = false,
+            bool isInFlight = false,
+            bool isErrorHold = false,
+            Color statusDotColor = default)
         {
             if (device == null) throw new ArgumentNullException(nameof(device));
             Address = device.Address;
@@ -48,6 +58,11 @@ namespace bluetooth_turnon
             DeviceType = device.DeviceType;
             IsConnected = device.IsConnected;
             BatteryPercent = device.BatteryPercent;
+
+            IsAutoConnect = isAutoConnect;
+            IsInFlight = isInFlight;
+            IsErrorHold = isErrorHold;
+            IsCriticalBattery = device.IsConnected && device.BatteryPercent.HasValue && device.BatteryPercent.Value <= 20;
 
             BaseBgColor = baseBgColor;
             HoverBgColor = hoverBgColor;
@@ -65,6 +80,7 @@ namespace bluetooth_turnon
                 TypeLabelColor = typeLabelColor;
             }
 
+            StatusDotColor = statusDotColor;
             BatteryText = batteryText;
             BatteryColor = batteryColor;
             BatteryIconFileName = batteryIconFileName;
