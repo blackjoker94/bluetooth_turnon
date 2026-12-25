@@ -1118,7 +1118,7 @@ namespace bluetooth_turnon
             int padX = S(16f);
             TextRenderer.DrawText(
                 g,
-                "Connectify v2.1.0",
+                "Connectify v2.2.0",
                 ConnectifyTheme.CaptionFont,
                 new Rectangle(padX, 0, S(160f), _footerBar.Height),
                 ConnectifyTheme.TextSecondary,
@@ -1484,7 +1484,7 @@ namespace bluetooth_turnon
                 _refreshTimer.Start();
 
                 labelDevicesHeader.Text = "PAIRED DEVICES";
-                labelFooter.Text = "Connectify  v2.1.0";
+                labelFooter.Text = "Connectify  v2.2.0";
                 LayoutMainShell();
 
                 RegisterGlobalHotkey();
