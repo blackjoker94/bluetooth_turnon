@@ -250,7 +250,7 @@ namespace bluetooth_turnon.Services
 
             if (!isBlePaired)
             {
-                if (cacheEntry.Outcome != BatteryQueryOutcome.Unsupported)
+                if (cacheEntry.Outcome != BatteryQueryOutcome.Unsupported && cacheEntry.ShouldRetry())
                 {
                     _batteryService.ScheduleDeferredBatteryQuery(address, name, isClassicOnly: true, immediate: false);
                 }
@@ -485,10 +485,21 @@ namespace bluetooth_turnon.Services
                                         _connectionService.ConnectedBleDevices.TryGetValue(extractedAddr, out var existingTracked) &&
                                         existingTracked != null)
                                     {
-                                        bleDevice = existingTracked;
-                                        isCachedHandle = true;
+                                        try
+                                        {
+                                            var _ = existingTracked.ConnectionStatus;
+                                            bleDevice = existingTracked;
+                                            isCachedHandle = true;
+                                        }
+                                        catch (Exception)
+                                        {
+                                            _connectionService.ReleaseConnectedBleHandle(extractedAddr);
+                                            bleDevice = null;
+                                            isCachedHandle = false;
+                                        }
                                     }
-                                    else
+
+                                    if (bleDevice == null)
                                     {
                                         using (var lookupCts = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
                                         using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, lookupCts.Token))
@@ -515,14 +526,30 @@ namespace bluetooth_turnon.Services
                                         continue;
                                     }
 
+                                    pairedBleAddresses.Add(address);
+
                                     if (!isCachedHandle && _connectionService != null && _connectionService.ConnectedBleDevices.TryGetValue(address, out var cachedHandle) && cachedHandle != null)
                                     {
-                                        if (!ReferenceEquals(bleDevice, cachedHandle))
+                                        bool cachedValid = false;
+                                        try
                                         {
-                                            try { bleDevice.Dispose(); } catch { }
+                                            var _ = cachedHandle.ConnectionStatus;
+                                            cachedValid = true;
                                         }
-                                        bleDevice = cachedHandle;
-                                        isCachedHandle = true;
+                                        catch (Exception)
+                                        {
+                                            _connectionService.ReleaseConnectedBleHandle(address);
+                                        }
+
+                                        if (cachedValid)
+                                        {
+                                            if (!ReferenceEquals(bleDevice, cachedHandle))
+                                            {
+                                                try { bleDevice.Dispose(); } catch { }
+                                            }
+                                            bleDevice = cachedHandle;
+                                            isCachedHandle = true;
+                                        }
                                     }
 
                                     string name = !string.IsNullOrWhiteSpace(bleDevice.Name)
