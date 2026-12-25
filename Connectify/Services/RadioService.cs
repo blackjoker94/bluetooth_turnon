@@ -15,7 +15,7 @@ namespace bluetooth_turnon.Services
         private const string SettingsRegistryPath = @"SOFTWARE\Connectify\Settings";
         private const string AutoBounceSettingValueName = "AllowAutomaticRadioBounce";
 
-        private static bool _allowAutomaticRadioBounce = LoadAllowAutomaticRadioBounce();
+        private static volatile bool _allowAutomaticRadioBounce = LoadAllowAutomaticRadioBounce();
 
         public static Func<Task<bool>> IncompleteBounceRadioRestorerHook { get; set; }
 
@@ -503,11 +503,10 @@ namespace bluetooth_turnon.Services
                 }
                 else
                 {
-                    if (!IsRadioBounceInProgress || _userRequestedAdapterOff)
-                    {
-                        string reason = _userRequestedAdapterOff ? "adapter off" : "external radio off";
-                        TryNotifyRadioTurnedOff(reason);
-                    }
+                    string reason = _userRequestedAdapterOff
+                        ? "adapter off"
+                        : (IsRadioBounceInProgress ? "radio bounce" : "external radio off");
+                    TryNotifyRadioTurnedOff(reason);
                 }
 
                 AdapterStateChanged?.Invoke(this, new AdapterStateChangedEventArgs(isEnabled));
@@ -601,10 +600,7 @@ namespace bluetooth_turnon.Services
             if (!enable && radioState == RadioState.Off)
             {
                 AsyncFileLogger.Log(AsyncFileLogger.LogLevel.Info, "SetAdapterStateAsync(OFF): Radio is already in Off state. Syncing UI event.");
-                if (isUserInitiated)
-                {
-                    TryNotifyRadioTurnedOff("adapter off");
-                }
+                TryNotifyRadioTurnedOff(isUserInitiated ? "adapter off" : "radio bounce");
                 AdapterStateChanged?.Invoke(this, new AdapterStateChangedEventArgs(false));
                 return true;
             }
@@ -649,9 +645,9 @@ namespace bluetooth_turnon.Services
                     {
                         Interlocked.Exchange(ref _offNotifiedForCurrentOff, 0);
                     }
-                    else if (isUserInitiated)
+                    else
                     {
-                        TryNotifyRadioTurnedOff("adapter off");
+                        TryNotifyRadioTurnedOff(isUserInitiated ? "adapter off" : "radio bounce");
                     }
                 }
                 else
