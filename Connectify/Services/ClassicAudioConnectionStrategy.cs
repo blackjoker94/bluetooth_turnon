@@ -147,9 +147,10 @@ namespace bluetooth_turnon.Services
             {
                 if (radioService.UserRequestedAdapterOff) return false;
                 var radio = radioService.BluetoothRadio;
-                if (radio != null && radio.State != RadioState.Unknown)
+                var state = RadioService.TryGetRadioState(radio);
+                if (radio != null && state != RadioState.Unknown)
                 {
-                    return radio.State == RadioState.On;
+                    return state == RadioState.On;
                 }
             }
 
