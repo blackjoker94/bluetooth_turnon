@@ -14,7 +14,7 @@
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="Connectify/assets/screenshot.png" alt="Main Dashboard (v2.2.0)" width="336" />
+  <img src="Connectify/assets/screenshot-dashboard.png" alt="Main Dashboard (v2.2.0)" width="336" />
   &nbsp;&nbsp;&nbsp;
   <img src="Connectify/assets/screenshot-settings.png" alt="Settings Panel (v2.2.0)" width="336" />
 </p>
